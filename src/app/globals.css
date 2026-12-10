@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-ivory: #FAF8F2;
+  --color-gold: #B99A60;
+  --color-gold-dark: #9D7F47;
+  --color-charcoal: #29251F;
+  --color-beige: #EAE3D6;
+  --color-taupe: #817363;
+  --font-playfair: "Playfair Display", Georgia, serif;
+  --font-cormorant: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-script: "Great Vibes", cursive;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: #FAF8F2;
+  color: #29251F;
+  overflow-x: hidden;
+}
+
+body {
+  background-color: #FAF8F2;
+  color: #29251F;
+  font-family: "Inter", system-ui, sans-serif;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-playfair {
+  font-family: "Playfair Display", Georgia, serif;
+}
+
+.font-cormorant {
+  font-family: "Cormorant Garamond", Georgia, serif;
+}
+
+.font-script {
+  font-family: "Great Vibes", cursive;
+}
+
+.gold-divider {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(185, 154, 96, 0.55) 20%,
+    rgba(185, 154, 96, 0.85) 50%,
+    rgba(185, 154, 96, 0.55) 80%,
+    transparent 100%
+  );
+}
+
+/* Editorial masonry utility */
+.editorial-masonry {
+  column-count: 1;
+  column-gap: 1.5rem;
+}
+
+@media (min-width: 640px) {
+  .editorial-masonry {
+    column-count: 2;
+  }
+}
+
+@media (min-width: 1024px) {
+  .editorial-masonry {
+    column-count: 3;
+    column-gap: 2rem;
+  }
+}
+
+.editorial-masonry-item {
+  break-inside: avoid;
+  margin-bottom: 1.5rem;
+}
+
+@media (min-width: 1024px) {
+  .editorial-masonry-item {
+    margin-bottom: 2rem;
+  }
+}

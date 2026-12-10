@@ -1,0 +1,45 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js build & generated files
+/.next/
+/out/
+/build
+next-env.d.ts
+*.tsbuildinfo
+
+# Environment & credentials (keep .env.example tracked)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env*.local
+*firebase-adminsdk*.json
+*service-account*.json
+*.pem
+
+# Local runtime uploads (keep public/images/custom & public/videos/custom tracked)
+/public/uploads/
+
+# Firebase CLI cache & logs
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+cors.json
+
+# Logs & test artifacts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+/coverage
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
