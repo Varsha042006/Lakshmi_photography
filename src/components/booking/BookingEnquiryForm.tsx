@@ -1,9 +1,22 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { CheckCircle2, Loader2, MessageCircle } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { CheckCircle2, Loader2, MessageCircle, Wallet } from "lucide-react";
 import { EVENT_TYPES } from "@/types";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
+import type { PaymentStatus, PublicPaymentConfig } from "@/types/payment";
+import { PaymentModal } from "@/components/payment/PaymentModal";
+
+const DEFAULT_PUBLIC_PAYMENT_CONFIG: PublicPaymentConfig = {
+  currency: "INR",
+  paymentsEnabled: true,
+  minAmountInr: 100,
+  maxAmountInr: 500000,
+  gateway: "razorpay",
+  gatewayConfigured: false,
+  unavailableMessage:
+    "Online payment integration is coming soon. Please contact Lakshmi Photography for payment assistance.",
+};
 
 interface BookingEnquiryFormProps {
   defaultEventType?: string;
@@ -34,10 +47,31 @@ export function BookingEnquiryForm({
   const [submittedEnquiry, setSubmittedEnquiry] = useState<{
     enquiryId: string;
     customerName: string;
+    customerPhone: string;
     eventType: string;
     eventDate: string;
     eventLocation: string;
+    paymentStatus: PaymentStatus;
   } | null>(null);
+  const [paymentConfig, setPaymentConfig] =
+    useState<PublicPaymentConfig | null>(null);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [continuedWithoutPayment, setContinuedWithoutPayment] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/payments/config")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: PublicPaymentConfig | null) => {
+        if (active && data) setPaymentConfig(data);
+      })
+      .catch(() => {
+        // Non-blocking: enquiries always succeed even if payment config fails to load
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -92,10 +126,13 @@ export function BookingEnquiryForm({
       setSubmittedEnquiry({
         enquiryId: data.enquiry.enquiryId,
         customerName: data.enquiry.customerName,
+        customerPhone: data.enquiry.phone || cleanPhone,
         eventType: data.enquiry.eventType,
         eventDate: data.enquiry.eventDate,
         eventLocation: data.enquiry.eventLocation,
+        paymentStatus: data.enquiry.paymentStatus || "Not Paid",
       });
+      setContinuedWithoutPayment(false);
 
       setCustomerName("");
       setPhone("");
@@ -120,48 +157,138 @@ export function BookingEnquiryForm({
       enquiryId: submittedEnquiry.enquiryId,
     });
 
+    const activePaymentConfig = paymentConfig ?? DEFAULT_PUBLIC_PAYMENT_CONFIG;
+    const showPayNow = activePaymentConfig.paymentsEnabled;
+
     return (
-      <div className="bg-white border border-[#B99A60]/40 p-8 sm:p-10 text-center space-y-5">
-        <CheckCircle2 className="w-12 h-12 text-[#B99A60] mx-auto" />
-        <p className="text-[11px] tracking-[0.26em] uppercase text-[#B99A60]">
-          Enquiry Received &bull; Ref {submittedEnquiry.enquiryId}
-        </p>
-        <h3 className="font-playfair text-2xl sm:text-3xl text-[#29251F]">
-          Thank You, {submittedEnquiry.customerName}
-        </h3>
-        <p className="text-sm text-[#817363] max-w-lg mx-auto leading-relaxed">
-          We have received your enquiry for{" "}
-          <strong className="text-[#29251F] font-medium">
-            {submittedEnquiry.eventType}
-          </strong>{" "}
-          on{" "}
-          <strong className="text-[#29251F] font-medium">
-            {submittedEnquiry.eventDate}
-          </strong>{" "}
-          at {submittedEnquiry.eventLocation}. Please note that submitting an
-          enquiry does not automatically confirm a booking—our studio will
-          contact you shortly to confirm date availability and share tailored
-          package details.
-        </p>
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-3">
-          <a
-            href={waUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-6 py-3.5 bg-[#29251F] text-[#FAF8F2] text-xs tracking-[0.2em] uppercase hover:bg-[#B99A60] hover:text-[#29251F] transition-colors"
-          >
-            <MessageCircle className="w-4 h-4" />
-            Send Details on WhatsApp
-          </a>
-          <button
-            type="button"
-            onClick={() => setSubmittedEnquiry(null)}
-            className="px-6 py-3.5 border border-[#B99A60]/50 text-[#29251F] text-xs tracking-[0.2em] uppercase hover:border-[#29251F] transition-colors"
-          >
-            Submit Another Enquiry
-          </button>
+      <>
+        <div className="bg-white border border-[#B99A60]/40 p-6 sm:p-10 text-center space-y-5">
+          <CheckCircle2 className="w-12 h-12 text-[#B99A60] mx-auto" />
+          <p className="text-[11px] tracking-[0.26em] uppercase text-[#B99A60]">
+            Enquiry Received &bull; Ref {submittedEnquiry.enquiryId}
+          </p>
+          <h3 className="font-playfair text-2xl sm:text-3xl text-[#29251F]">
+            Thank You, {submittedEnquiry.customerName}
+          </h3>
+          <p className="text-sm text-[#29251F]/90 max-w-lg mx-auto leading-relaxed">
+            Your enquiry has been submitted successfully! Would you like to make
+            an optional payment now, or continue without paying?
+          </p>
+
+          <div className="max-w-lg mx-auto bg-[#FAF8F2] border border-[#EAE3D6] p-4 grid grid-cols-2 gap-3 text-left text-xs">
+            <div>
+              <p className="text-[10px] tracking-[0.18em] uppercase text-[#817363]">
+                Event
+              </p>
+              <p className="font-medium text-[#29251F]">
+                {submittedEnquiry.eventType}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] tracking-[0.18em] uppercase text-[#817363]">
+                Date &amp; Location
+              </p>
+              <p className="font-medium text-[#29251F]">
+                {submittedEnquiry.eventDate} &bull;{" "}
+                {submittedEnquiry.eventLocation}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] tracking-[0.18em] uppercase text-[#817363]">
+                Enquiry ID
+              </p>
+              <p className="font-medium text-[#29251F]">
+                {submittedEnquiry.enquiryId}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] tracking-[0.18em] uppercase text-[#817363]">
+                Payment Status
+              </p>
+              <p className="font-medium text-[#29251F]">
+                {submittedEnquiry.paymentStatus}
+              </p>
+            </div>
+          </div>
+
+          {continuedWithoutPayment && (
+            <div className="max-w-lg mx-auto p-3.5 bg-[#FAF8F2] border border-[#B99A60]/45 text-xs text-[#29251F]">
+              Continuing without payment. Your enquiry (
+              <strong>{submittedEnquiry.enquiryId}</strong>) is saved and our
+              studio will reach out shortly to confirm date availability.
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-2">
+            {showPayNow && (
+              <button
+                type="button"
+                onClick={() => {
+                  setContinuedWithoutPayment(false);
+                  setPaymentModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-2 px-7 py-3.5 bg-[#B99A60] text-[#29251F] text-xs tracking-[0.2em] uppercase font-medium hover:bg-[#29251F] hover:text-[#FAF8F2] transition-colors"
+              >
+                <Wallet className="w-4 h-4" />
+                Pay Now
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setContinuedWithoutPayment(true)}
+              className="px-6 py-3.5 border border-[#29251F] text-[#29251F] text-xs tracking-[0.2em] uppercase hover:bg-[#29251F] hover:text-[#FAF8F2] transition-colors"
+            >
+              Continue Without Payment
+            </button>
+
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-6 py-3.5 bg-[#29251F] text-[#FAF8F2] text-xs tracking-[0.2em] uppercase hover:bg-[#B99A60] hover:text-[#29251F] transition-colors"
+            >
+              <MessageCircle className="w-4 h-4" />
+              Send Details on WhatsApp
+            </a>
+          </div>
+
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSubmittedEnquiry(null);
+                setContinuedWithoutPayment(false);
+              }}
+              className="text-[11px] tracking-[0.2em] uppercase text-[#817363] hover:text-[#29251F] underline underline-offset-4"
+            >
+              Submit Another Enquiry
+            </button>
+          </div>
         </div>
-      </div>
+
+        {showPayNow && (
+          <PaymentModal
+            open={paymentModalOpen}
+            enquiry={submittedEnquiry}
+            initialConfig={activePaymentConfig}
+            onPaymentStatusChange={(status) =>
+              setSubmittedEnquiry((prev) =>
+                prev ? { ...prev, paymentStatus: status } : prev
+              )
+            }
+            onCloseWithoutPayment={(latestStatus) => {
+              setPaymentModalOpen(false);
+              setContinuedWithoutPayment(true);
+              if (latestStatus) {
+                setSubmittedEnquiry((prev) =>
+                  prev ? { ...prev, paymentStatus: latestStatus } : prev
+                );
+              }
+            }}
+          />
+        )}
+      </>
     );
   }
 

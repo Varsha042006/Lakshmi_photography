@@ -32,6 +32,12 @@ service cloud.firestore {
       allow create: if false; // Enforced through server-side validated /api/enquiries
     }
 
+    // Payments: strictly server-managed via Next.js API routes & admin-only reads
+    match /payments/{paymentId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false; // Customers cannot directly modify payment records
+    }
+
     // Reviews: public reads approved reviews only; moderation & deletion admin-only
     match /reviews/{reviewId} {
       allow read: if resource.data.approvalStatus == 'approved' || isAdmin();

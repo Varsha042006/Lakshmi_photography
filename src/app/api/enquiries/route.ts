@@ -182,6 +182,7 @@ export async function POST(request: NextRequest) {
         eventLocation,
         message,
         status: "New",
+        paymentStatus: "Not Paid",
         adminNotes: "",
       })
       .returning();
@@ -196,6 +197,7 @@ export async function POST(request: NextRequest) {
       eventLocation: created.eventLocation,
       message: created.message,
       status: created.status,
+      paymentStatus: created.paymentStatus,
       adminNotes: created.adminNotes,
       createdAt: created.createdAt.toISOString(),
     });
@@ -206,10 +208,12 @@ export async function POST(request: NextRequest) {
           id: created.id,
           enquiryId: created.enquiryId,
           customerName: created.customerName,
+          phone: created.phone,
           eventType: created.eventType,
           eventDate: created.eventDate,
           eventLocation: created.eventLocation,
           status: created.status,
+          paymentStatus: created.paymentStatus,
         },
         note: "Submitting an enquiry does not automatically confirm a booking. Our team will contact you shortly to confirm availability.",
       },

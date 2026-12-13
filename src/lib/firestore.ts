@@ -6,6 +6,7 @@ export const FIRESTORE_COLLECTIONS = {
   gallery: "gallery",
   services: "services",
   enquiries: "enquiries",
+  payments: "payments",
   reviews: "reviews",
   settings: "settings",
 } as const;

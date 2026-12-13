@@ -498,7 +498,7 @@ export const SERVICE_COVER_IMAGES = {
   "birthday-functions": CUSTOM_PIN_IMAGES.birthdayFamily,
   "all-types-of-functions": CUSTOM_PIN_IMAGES.otherFunctions,
   "candid-photography": CUSTOM_PIN_IMAGES.candidCouple,
-  "wedding-videography": CUSTOM_PIN_VIDEOS.weddingFilm1,
+  "wedding-videography": CUSTOM_PIN_VIDEOS.weddingFilm2,
   "pre-wedding-shoot": CUSTOM_PIN_IMAGES.preWeddingHeritage,
 } as const;
 
@@ -531,10 +531,10 @@ export const EDITORIAL_IMAGERY = {
   heroFrameEngagement: CUSTOM_PIN_IMAGES.engagementHands,
 
   // Intro 5-photo floating collage
-  introCenterBride: CUSTOM_PIN_IMAGES.brideRed,
+  introCenterBride: CUSTOM_PIN_IMAGES.candidCouple,
   introTopLeftCouple: CUSTOM_PIN_IMAGES.weddingFamily,
-  introTopRightCouple: CUSTOM_PIN_IMAGES.weddingCouple,
-  introBottomLeftRitual: CUSTOM_PIN_IMAGES.blessings,
+  introTopRightCouple: CUSTOM_PIN_IMAGES.haldiBride,
+  introBottomLeftRitual: CUSTOM_PIN_IMAGES.candidRitual,
   introBottomRightDetail: CUSTOM_PIN_IMAGES.friendsCelebration,
 
   // Homepage AboutStorySection (4 overlapping frames)

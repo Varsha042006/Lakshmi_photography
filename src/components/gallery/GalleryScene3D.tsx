@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import type { GalleryItem } from "@/types";
 import { getVideoPoster } from "@/lib/imagery";
 
@@ -11,6 +11,7 @@ export interface GalleryScene3DProps {
   focusedIndex: number | null;
   onSelectPhoto: (index: number) => void;
   panOffset: number;
+  panOffsetRef?: { readonly current: number };
   isMobile: boolean;
   prefersReducedMotion: boolean;
   onContextLost: () => void;
@@ -544,21 +545,36 @@ function CameraRig({
   layouts,
   focusedIndex,
   panOffset,
+  panOffsetRef,
+  spotlightRef,
   isMobile,
   prefersReducedMotion,
 }: {
   layouts: FrameLayout[];
   focusedIndex: number | null;
   panOffset: number;
+  panOffsetRef?: { readonly current: number };
+  spotlightRef: { readonly current: THREE.PointLight | null };
   isMobile: boolean;
   prefersReducedMotion: boolean;
 }) {
-  const { camera, size } = useThree();
   const targetLookAt = useRef(new THREE.Vector3(0, 1.85, 0));
   const currentLookAt = useRef(new THREE.Vector3(0, 1.85, 0));
 
-  useFrame((state, delta) => {
-    const aspect = size.width / Math.max(1, size.height);
+  useFrame((state, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.05);
+    const aspect = state.size.width / Math.max(1, state.size.height);
+    const activePan = panOffsetRef ? panOffsetRef.current : panOffset;
+    const { camera } = state;
+
+    if (spotlightRef.current) {
+      spotlightRef.current.position.x = THREE.MathUtils.damp(
+        spotlightRef.current.position.x,
+        activePan,
+        7.5,
+        delta
+      );
+    }
 
     if (focusedIndex !== null && layouts[focusedIndex]) {
       const frame = layouts[focusedIndex];
@@ -576,9 +592,9 @@ function CameraRig({
       const camY = frame.position[1] + 0.06 + parallaxY;
       const camZ = frame.position[2] + normalZ * (baseDist + 0.5);
 
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, camX, 5.5, delta);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, camY, 5.5, delta);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, camZ, 5.5, delta);
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, camX, 6.5, delta);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, camY, 6.5, delta);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, camZ, 6.5, delta);
 
       targetLookAt.current.set(
         frame.position[0] + normalX * 0.45,
@@ -587,37 +603,37 @@ function CameraRig({
       );
     } else {
       const parallaxX =
-        prefersReducedMotion || isMobile ? 0 : state.pointer.x * 0.85;
+        prefersReducedMotion || isMobile ? 0 : state.pointer.x * 0.72;
       const parallaxY =
-        prefersReducedMotion || isMobile ? 0 : state.pointer.y * 0.3;
+        prefersReducedMotion || isMobile ? 0 : state.pointer.y * 0.24;
 
       const overviewZ = aspect < 0.85 ? 9.8 : 7.8;
-      const targetX = panOffset + parallaxX;
+      const targetX = activePan + parallaxX;
       const targetY = 1.92 + parallaxY;
 
       camera.position.x = THREE.MathUtils.damp(
         camera.position.x,
         targetX,
-        4.5,
+        7.5,
         delta
       );
       camera.position.y = THREE.MathUtils.damp(
         camera.position.y,
         targetY,
-        4.5,
+        7.5,
         delta
       );
       camera.position.z = THREE.MathUtils.damp(
         camera.position.z,
         overviewZ,
-        4.5,
+        7.5,
         delta
       );
 
-      targetLookAt.current.set(panOffset * 0.94, 1.84, -0.2);
+      targetLookAt.current.set(activePan * 0.96, 1.84, -0.2);
     }
 
-    currentLookAt.current.lerp(targetLookAt.current, 1 - Math.exp(-5.5 * delta));
+    currentLookAt.current.lerp(targetLookAt.current, 1 - Math.exp(-7.2 * delta));
     camera.lookAt(currentLookAt.current);
   });
 
@@ -629,12 +645,14 @@ export function GalleryScene3D({
   focusedIndex,
   onSelectPhoto,
   panOffset,
+  panOffsetRef,
   isMobile,
   prefersReducedMotion,
   onContextLost,
 }: GalleryScene3DProps) {
   const layouts = useMemo(() => computeFrameLayouts(photos), [photos]);
   const totalWidth = Math.max(12, photos.length * EXHIBITION_SLOT_SPACING);
+  const spotlightRef = useRef<THREE.PointLight | null>(null);
   const placeholderTexture = useMemo(
     () => createWarmIvoryFallbackTexture(),
     []
@@ -682,7 +700,12 @@ export function GalleryScene3D({
       />
       <directionalLight position={[5, 9, 8]} intensity={1.45} color="#FFF4DE" />
       <pointLight position={[-6, 4, 6]} intensity={0.8} color="#F2D8A8" />
-      <pointLight position={[panOffset, 4.1, 4.5]} intensity={0.9} color="#FFF7E6" />
+      <pointLight
+        ref={spotlightRef}
+        position={[panOffset, 4.1, 4.5]}
+        intensity={0.9}
+        color="#FFF7E6"
+      />
 
       <ArchitecturalGalleryHall totalWidth={totalWidth} />
       <SalonGoldMotes
@@ -710,6 +733,8 @@ export function GalleryScene3D({
         layouts={layouts}
         focusedIndex={focusedIndex}
         panOffset={panOffset}
+        panOffsetRef={panOffsetRef}
+        spotlightRef={spotlightRef}
         isMobile={isMobile}
         prefersReducedMotion={prefersReducedMotion}
       />

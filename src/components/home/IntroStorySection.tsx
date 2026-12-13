@@ -122,13 +122,13 @@ export function IntroStorySection() {
                 <div className="aspect-[4/5] overflow-hidden bg-[#EAE3D6]">
                   <img
                     src={EDITORIAL_IMAGERY.introCenterBride}
-                    alt="South Indian Bride Portrait in Red and Gold"
+                    alt="Candid Wedding Couple Sharing Joyful Laughter"
                     loading="lazy"
                     className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                   />
                 </div>
                 <div className="pt-2.5 flex items-center justify-between text-[10px] tracking-[0.22em] uppercase text-[#29251F]">
-                  <span>Bridal Portrait</span>
+                  <span>Candid Joy</span>
                   <span className="text-[#B99A60]">01</span>
                 </div>
               </div>
@@ -175,13 +175,13 @@ export function IntroStorySection() {
                 <div className="aspect-[4/5] overflow-hidden bg-[#EAE3D6]">
                   <img
                     src={EDITORIAL_IMAGERY.introTopRightCouple}
-                    alt="South Indian Wedding Couple with Garlands and Petals"
+                    alt="Golden Haldi Bride Celebration with Marigolds"
                     loading="lazy"
                     className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                   />
                 </div>
                 <p className="pt-1.5 text-[9px] tracking-[0.2em] uppercase text-[#817363]">
-                  Sacred Garlands
+                  Haldi Radiance
                 </p>
               </div>
             </DepthCard3D>

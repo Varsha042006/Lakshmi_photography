@@ -58,7 +58,27 @@ export const enquiries = pgTable("enquiries", {
   eventLocation: text("event_location").notNull(),
   message: text("message").notNull().default(""),
   status: text("status").notNull().default("New"),
+  paymentStatus: text("payment_status").notNull().default("Not Paid"),
   adminNotes: text("admin_notes").notNull().default(""),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const payments = pgTable("payments", {
+  id: serial("id").primaryKey(),
+  paymentId: text("payment_id").notNull().unique(),
+  enquiryId: text("enquiry_id").notNull(),
+  customerName: text("customer_name").notNull(),
+  customerPhone: text("customer_phone").notNull(),
+  amount: integer("amount").notNull(),
+  currency: text("currency").notNull().default("INR"),
+  paymentPurpose: text("payment_purpose").notNull(),
+  paymentMethod: text("payment_method").notNull().default(""),
+  paymentStatus: text("payment_status").notNull().default("Not Paid"),
+  gateway: text("gateway").notNull().default("razorpay"),
+  gatewayOrderId: text("gateway_order_id").notNull().default(""),
+  gatewayPaymentId: text("gateway_payment_id").notNull().default(""),
+  verifiedAt: timestamp("verified_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
