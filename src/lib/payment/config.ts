@@ -7,10 +7,8 @@ import type {
 /**
  * Central Payment Configuration for Lakshmi Photography.
  *
- * Customers enter the exact INR amount agreed upon directly with the
- * photographer over phone or WhatsApp. Server routes strictly validate
- * every submitted amount against these bounds and verify actual payment
- * amounts and cryptographic signatures with Razorpay once enabled.
+ * Reads Razorpay Test Mode credentials from `.env.local` (or `.env` fallback).
+ * Live mode (`rzp_live_*`) is intentionally blocked during test integration.
  */
 export const STUDIO_PAYMENT_CONFIG = {
   /** Currency locked to Indian Rupees */
@@ -23,9 +21,9 @@ export const STUDIO_PAYMENT_CONFIG = {
   maxAmountInr: 500000,
   /** Default purpose label stored with agreed studio payments */
   defaultPurpose: "Agreed Studio Payment" as PaymentPurpose,
-  /** Payment gateway identifier prepared for future Razorpay integration */
+  /** Payment gateway identifier */
   gateway: "razorpay" as const,
-  /** Message displayed until Razorpay API credentials are configured */
+  /** Message displayed if Razorpay Test credentials are absent */
   unavailableMessage:
     "Online payment integration is coming soon. Please contact Lakshmi Photography for payment assistance.",
 };
@@ -106,11 +104,33 @@ export function isPaymentsEnabled(): boolean {
   return STUDIO_PAYMENT_CONFIG.paymentsEnabled;
 }
 
+/**
+ * Returns the public Razorpay Key ID ONLY if it is a Test Mode key (`rzp_test_*`).
+ * Never exposes `RAZORPAY_KEY_SECRET` and blocks live keys (`rzp_live_*`) while testing.
+ */
+export function getPublicRazorpayKeyId(): string {
+  const publicKey = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID?.trim() || "";
+  const serverKey = process.env.RAZORPAY_KEY_ID?.trim() || "";
+  const candidate = publicKey || serverKey;
+  if (candidate.startsWith("rzp_test_")) {
+    return candidate;
+  }
+  return "";
+}
+
+/**
+ * Confirms Razorpay Test Mode is properly configured on the server.
+ * Enforces `rzp_test_*` keys so live payments are never enabled unintentionally.
+ */
 export function isRazorpayConfigured(): boolean {
+  const serverKeyId = process.env.RAZORPAY_KEY_ID?.trim() || "";
+  const serverSecret = process.env.RAZORPAY_KEY_SECRET?.trim() || "";
+  const publicKeyId = getPublicRazorpayKeyId();
+
   return Boolean(
-    process.env.RAZORPAY_KEY_ID?.trim() &&
-      process.env.RAZORPAY_KEY_SECRET?.trim() &&
-      process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID?.trim()
+    serverKeyId.startsWith("rzp_test_") &&
+      serverSecret.length > 0 &&
+      publicKeyId.startsWith("rzp_test_")
   );
 }
 
@@ -155,13 +175,15 @@ export function validateCustomerPaymentAmount(
 
 export function getPublicPaymentConfig(): PublicPaymentConfig {
   const { minAmountInr, maxAmountInr } = getPaymentLimits();
+  const gatewayConfigured = isRazorpayConfigured();
   return {
     currency: STUDIO_PAYMENT_CONFIG.currency,
     paymentsEnabled: isPaymentsEnabled(),
     minAmountInr,
     maxAmountInr,
     gateway: STUDIO_PAYMENT_CONFIG.gateway,
-    gatewayConfigured: isRazorpayConfigured(),
+    gatewayConfigured,
+    razorpayMode: gatewayConfigured ? "test" : "unconfigured",
     unavailableMessage: STUDIO_PAYMENT_CONFIG.unavailableMessage,
   };
 }

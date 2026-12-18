@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Printer, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { formatINR } from "@/lib/payment/config";
 import type { VerifiedPaymentReceipt } from "@/types/payment";
@@ -24,7 +24,7 @@ export function PaymentReceiptCard({
             {receipt.paymentStatus}
           </span>
           <p className="text-[11px] text-[#817363] mt-1">
-            Receipt: {receipt.receiptNumber}
+            Receipt: <strong>{receipt.receiptNumber}</strong>
           </p>
         </div>
       </div>
@@ -52,9 +52,11 @@ export function PaymentReceiptCard({
         </div>
         <div>
           <p className="text-[10px] tracking-[0.2em] uppercase text-[#817363]">
-            Payment Purpose
+            Payment Purpose &amp; Method
           </p>
-          <p className="font-medium text-[#29251F]">{receipt.paymentPurpose}</p>
+          <p className="font-medium text-[#29251F]">
+            {receipt.paymentPurpose} &bull; {receipt.paymentMethod || "Razorpay"}
+          </p>
         </div>
         <div>
           <p className="text-[10px] tracking-[0.2em] uppercase text-[#817363]">
@@ -66,10 +68,26 @@ export function PaymentReceiptCard({
         </div>
         <div>
           <p className="text-[10px] tracking-[0.2em] uppercase text-[#817363]">
-            Verified Amount
+            Gateway Order ID
+          </p>
+          <p className="font-mono text-xs text-[#29251F]">
+            {receipt.gatewayOrderId}
+          </p>
+        </div>
+        <div>
+          <p className="text-[10px] tracking-[0.2em] uppercase text-[#817363]">
+            Issued By
+          </p>
+          <p className="text-xs text-[#29251F]">
+            {receipt.issuedBy} &bull; {receipt.location}
+          </p>
+        </div>
+        <div>
+          <p className="text-[10px] tracking-[0.2em] uppercase text-[#817363]">
+            Verified Amount Paid
           </p>
           <p className="font-playfair text-xl text-[#29251F]">
-            {formatINR(receipt.amount)}
+            {formatINR(receipt.amount)} ({receipt.currency})
           </p>
         </div>
       </div>
@@ -77,15 +95,26 @@ export function PaymentReceiptCard({
       <div className="flex items-center justify-between pt-4 border-t border-[#EAE3D6] gap-4 flex-wrap">
         <p className="inline-flex items-center gap-2 text-xs text-[#817363]">
           <ShieldCheck className="w-4 h-4 text-[#B99A60]" />
-          Verified on {new Date(receipt.verifiedAt).toLocaleString("en-IN")}
+          Server-verified on{" "}
+          {new Date(receipt.verifiedAt).toLocaleString("en-IN")}
         </p>
-        <button
-          type="button"
-          onClick={onDone}
-          className="px-6 py-3 bg-[#29251F] text-[#FAF8F2] text-[11px] tracking-[0.2em] uppercase hover:bg-[#B99A60] hover:text-[#29251F] transition-colors"
-        >
-          Back to Enquiry
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 px-5 py-3 border border-[#B99A60]/70 text-[#29251F] text-[11px] tracking-[0.2em] uppercase hover:bg-[#FAF8F2] transition-colors"
+          >
+            <Printer className="w-3.5 h-3.5 text-[#B99A60]" />
+            Print Receipt
+          </button>
+          <button
+            type="button"
+            onClick={onDone}
+            className="px-6 py-3 bg-[#29251F] text-[#FAF8F2] text-[11px] tracking-[0.2em] uppercase hover:bg-[#B99A60] hover:text-[#29251F] transition-colors"
+          >
+            Back to Enquiry
+          </button>
+        </div>
       </div>
     </div>
   );

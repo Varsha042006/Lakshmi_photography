@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sanitizeString } from "@/utils/validation";
+import { checkRateLimit, sanitizeString } from "@/utils/validation";
 import {
   handlePaymentCancellation,
   handlePaymentFailure,
@@ -9,19 +9,32 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const rate = checkRateLimit(`payment-status:${ip}`, 20, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many requests. Please wait ${rate.retryAfterSec} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const paymentId = sanitizeString(body.paymentId, 40);
+    const enquiryId = sanitizeString(body.enquiryId, 40);
     const action = sanitizeString(body.action, 20);
 
-    if (!paymentId) {
+    if (!paymentId || !enquiryId) {
       return NextResponse.json(
-        { error: "Payment ID is required." },
+        { error: "Payment ID and Enquiry ID are required." },
         { status: 400 }
       );
     }
 
     // Customers may only mark an unverified attempt as Cancelled or Failed;
-    // Paid / Partially Paid strictly requires server-side signature verification.
+    // Paid / Partially Paid strictly requires server-side verification.
     if (action !== "cancel" && action !== "fail") {
       return NextResponse.json(
         { error: "Unsupported payment status action." },
@@ -31,8 +44,8 @@ export async function POST(request: NextRequest) {
 
     const updated =
       action === "cancel"
-        ? await handlePaymentCancellation(paymentId)
-        : await handlePaymentFailure(paymentId);
+        ? await handlePaymentCancellation(paymentId, enquiryId)
+        : await handlePaymentFailure(paymentId, enquiryId);
 
     if (!updated) {
       return NextResponse.json(

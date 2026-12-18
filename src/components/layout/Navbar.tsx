@@ -10,12 +10,12 @@ import { CUSTOM_PIN_IMAGES } from "@/lib/imagery";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
 
 const NAV_LINKS = [
-  { label: "HOME", href: "/" },
-  { label: "ABOUT", href: "/about" },
-  { label: "SERVICES", href: "/services" },
-  { label: "GALLERY", href: "/gallery" },
-  { label: "REVIEWS", href: "/reviews" },
-  { label: "CONTACT", href: "/contact" },
+  { label: "Home", href: "/" },
+  { label: "About", href: "/about" },
+  { label: "Services", href: "/services" },
+  { label: "Gallery", href: "/gallery" },
+  { label: "Reviews", href: "/reviews" },
+  { label: "Contact", href: "/contact" },
 ];
 
 interface NavbarProps {
@@ -30,7 +30,8 @@ export function Navbar({
   const pathname = usePathname();
   const shouldReduceMotion = useReducedMotion();
   const [scrolled, setScrolled] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [openOnPath, setOpenOnPath] = useState<string | null>(null);
+  const mobileOpen = openOnPath === pathname;
 
   useEffect(() => {
     const onScroll = () => {
@@ -40,10 +41,6 @@ export function Navbar({
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
-
-  useEffect(() => {
-    setMobileOpen(false);
-  }, [pathname]);
 
   useEffect(() => {
     document.body.style.overflow = mobileOpen ? "hidden" : "";
@@ -56,18 +53,19 @@ export function Navbar({
 
   return (
     <>
-      <header className="fixed top-3 sm:top-5 inset-x-0 z-40 px-3 sm:px-6 lg:px-10 pointer-events-none">
+      <header className="fixed top-3 sm:top-4 inset-x-0 z-40 px-3 sm:px-6 lg:px-10 pointer-events-none">
         <motion.div
-          initial={shouldReduceMotion ? false : { opacity: 0, y: -14 }}
+          initial={shouldReduceMotion ? false : { opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-          className={`pointer-events-auto max-w-[1600px] mx-auto px-4 sm:px-8 py-3 flex items-center justify-between gap-4 transition-all duration-500 backdrop-blur-xl ${
+          transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+          className={`pointer-events-auto max-w-[1440px] mx-auto rounded-full px-4 sm:px-6 lg:px-7 py-2 sm:py-2.5 flex items-center justify-between gap-4 transition-all duration-500 backdrop-blur-2xl ${
             overDarkHero
-              ? "bg-[#29251F]/35 border border-[#FAF8F2]/25 shadow-[0_14px_45px_rgba(0,0,0,0.22)]"
-              : "bg-[#FAF8F2]/88 border border-[#B99A60]/35 shadow-[0_14px_45px_rgba(41,37,31,0.08)]"
+              ? "bg-[#1B1813]/58 border border-[#E6C98B]/30 shadow-[0_14px_40px_rgba(0,0,0,0.28)]"
+              : "bg-[#FAF8F2]/92 border border-[#B99A60]/30 shadow-[0_10px_36px_rgba(41,37,31,0.08)]"
           }`}
         >
-          <div className="shrink-0">
+          {/* Left: Studio Emblem & Wordmark */}
+          <div className="shrink-0 pl-1">
             <div className="hidden sm:block">
               <Logo variant={overDarkHero ? "light" : "dark"} />
             </div>
@@ -76,9 +74,9 @@ export function Navbar({
             </div>
           </div>
 
-          {/* Desktop Navigation */}
+          {/* Center: Clean Editorial Navigation Links */}
           <nav
-            className="hidden lg:flex items-center gap-7"
+            className="hidden lg:flex items-center gap-6 xl:gap-8"
             aria-label="Primary Navigation"
           >
             {NAV_LINKS.map((item) => {
@@ -87,14 +85,14 @@ export function Navbar({
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`relative text-[11px] tracking-[0.22em] font-medium transition-colors duration-300 py-1.5 ${
+                  className={`relative text-[11px] tracking-[0.22em] uppercase font-medium transition-colors duration-300 py-1.5 ${
                     overDarkHero
                       ? active
                         ? "text-[#E6C98B]"
-                        : "text-[#FAF8F2]/90 hover:text-[#E6C98B]"
+                        : "text-[#FAF8F2]/88 hover:text-[#E6C98B]"
                       : active
                       ? "text-[#B99A60]"
-                      : "text-[#29251F]/85 hover:text-[#B99A60]"
+                      : "text-[#29251F]/80 hover:text-[#B99A60]"
                   }`}
                 >
                   {item.label}
@@ -102,79 +100,92 @@ export function Navbar({
                     <motion.span
                       layoutId="lp-nav-indicator"
                       transition={{ type: "spring", stiffness: 320, damping: 30 }}
-                      className="absolute bottom-0 inset-x-0 h-[1.5px] bg-[#B99A60]"
+                      className="absolute bottom-0 inset-x-1 h-[1.5px] rounded-full bg-[#B99A60]"
                     />
                   )}
                 </Link>
               );
             })}
+          </nav>
 
+          {/* Right: Pill CTA + Photographer Profile */}
+          <div className="hidden lg:flex items-center gap-3 shrink-0">
             <Link
               href="/contact#booking-form"
-              className={`ml-2 px-5 py-2.5 text-[11px] tracking-[0.22em] uppercase font-medium border transition-all duration-300 ${
+              className={`px-5 py-2 rounded-full text-[11px] tracking-[0.2em] uppercase font-medium border transition-all duration-300 ${
                 overDarkHero
-                  ? "border-[#FAF8F2]/75 bg-[#FAF8F2]/10 text-[#FAF8F2] hover:bg-[#B99A60] hover:border-[#B99A60] hover:text-[#29251F]"
+                  ? "border-[#E6C98B]/65 bg-[#E6C98B]/15 text-[#FAF8F2] hover:bg-[#B99A60] hover:border-[#B99A60] hover:text-[#29251F]"
                   : "border-[#29251F] bg-[#29251F] text-[#FAF8F2] hover:bg-[#B99A60] hover:border-[#B99A60] hover:text-[#29251F]"
               }`}
             >
-              BOOK NOW
+              Book Now
             </Link>
 
             <Link
               href="/about#photographer-profile"
               aria-label="Photographer Profile — ArunKumar N"
               title="ArunKumar N — Photographer Profile"
-              className={`group relative w-9 h-9 rounded-full overflow-hidden border transition-all duration-300 shrink-0 ${
+              className={`group relative w-9 h-9 rounded-full p-[2px] border transition-all duration-300 shrink-0 ${
                 overDarkHero
-                  ? "border-[#E6C98B]/80 hover:border-[#FAF8F2] ring-2 ring-[#B99A60]/25"
-                  : "border-[#B99A60] hover:border-[#29251F] ring-2 ring-[#B99A60]/20"
+                  ? "border-[#E6C98B]/70 bg-[#29251F]/60 hover:border-[#FAF8F2]"
+                  : "border-[#B99A60]/70 bg-white hover:border-[#29251F]"
               }`}
             >
-              <img
-                src={CUSTOM_PIN_IMAGES.photographerPortrait}
-                alt="ArunKumar N"
-                className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
-              />
+              <span className="block w-full h-full rounded-full overflow-hidden bg-[#EAE3D6]">
+                <img
+                  src={CUSTOM_PIN_IMAGES.photographerPortrait}
+                  alt="ArunKumar N"
+                  className="w-full h-full object-cover object-top scale-110 transition-transform duration-300 group-hover:scale-125"
+                />
+              </span>
             </Link>
-          </nav>
+          </div>
 
           {/* Mobile Controls + Animated Hamburger */}
-          <div className="flex lg:hidden items-center gap-2.5">
+          <div className="flex lg:hidden items-center gap-2">
             <Link
               href="/about#photographer-profile"
               aria-label="Photographer Profile — ArunKumar N"
               title="ArunKumar N — Photographer Profile"
-              className={`w-8 h-8 rounded-full overflow-hidden border shrink-0 ${
-                overDarkHero ? "border-[#E6C98B]/80" : "border-[#B99A60]"
+              className={`w-8 h-8 rounded-full p-[1.5px] border shrink-0 ${
+                overDarkHero
+                  ? "border-[#E6C98B]/75 bg-[#29251F]/60"
+                  : "border-[#B99A60]/75 bg-white"
               }`}
             >
-              <img
-                src={CUSTOM_PIN_IMAGES.photographerPortrait}
-                alt="ArunKumar N"
-                className="w-full h-full object-cover object-top"
-              />
+              <span className="block w-full h-full rounded-full overflow-hidden bg-[#EAE3D6]">
+                <img
+                  src={CUSTOM_PIN_IMAGES.photographerPortrait}
+                  alt="ArunKumar N"
+                  className="w-full h-full object-cover object-top scale-110"
+                />
+              </span>
             </Link>
 
             <Link
               href="/contact#booking-form"
-              className={`px-3.5 py-2 text-[10px] tracking-[0.18em] uppercase font-medium border transition-colors ${
+              className={`px-3.5 py-1.5 rounded-full text-[10px] tracking-[0.18em] uppercase font-medium border transition-colors ${
                 overDarkHero
-                  ? "border-[#FAF8F2]/70 text-[#FAF8F2]"
-                  : "border-[#29251F] text-[#29251F]"
+                  ? "border-[#E6C98B]/70 bg-[#E6C98B]/15 text-[#FAF8F2]"
+                  : "border-[#29251F] bg-[#29251F] text-[#FAF8F2]"
               }`}
             >
-              BOOK NOW
+              Book Now
             </Link>
 
             <button
               type="button"
-              onClick={() => setMobileOpen((prev) => !prev)}
+              onClick={() =>
+                setOpenOnPath((prev) => (prev === pathname ? null : pathname))
+              }
               aria-label={
                 mobileOpen ? "Close navigation menu" : "Open navigation menu"
               }
               aria-expanded={mobileOpen}
-              className={`w-10 h-10 flex flex-col items-center justify-center gap-1.5 transition-colors ${
-                overDarkHero ? "text-[#FAF8F2]" : "text-[#29251F]"
+              className={`w-9 h-9 rounded-full flex flex-col items-center justify-center gap-1.5 transition-colors ${
+                overDarkHero
+                  ? "text-[#FAF8F2] hover:bg-white/10"
+                  : "text-[#29251F] hover:bg-[#29251F]/5"
               }`}
             >
               <motion.span
@@ -182,19 +193,19 @@ export function Navbar({
                   mobileOpen ? { rotate: 45, y: 4.5 } : { rotate: 0, y: 0 }
                 }
                 transition={{ duration: 0.25 }}
-                className="w-5 h-[1.5px] bg-current block origin-center"
+                className="w-4 h-[1.5px] bg-current block origin-center"
               />
               <motion.span
                 animate={mobileOpen ? { opacity: 0 } : { opacity: 1 }}
                 transition={{ duration: 0.2 }}
-                className="w-5 h-[1.5px] bg-current block"
+                className="w-4 h-[1.5px] bg-current block"
               />
               <motion.span
                 animate={
                   mobileOpen ? { rotate: -45, y: -4.5 } : { rotate: 0, y: 0 }
                 }
                 transition={{ duration: 0.25 }}
-                className="w-5 h-[1.5px] bg-current block origin-center"
+                className="w-4 h-[1.5px] bg-current block origin-center"
               />
             </button>
           </div>
@@ -242,14 +253,14 @@ export function Navbar({
             <div className="pt-8 space-y-3 border-t border-[#B99A60]/30">
               <Link
                 href="/about#photographer-profile"
-                className="flex items-center justify-center gap-2.5 w-full py-3 border border-[#EAE3D6] bg-white text-[#29251F] text-xs tracking-[0.18em] uppercase font-medium"
+                className="flex items-center justify-center gap-2.5 w-full py-3 rounded-full border border-[#EAE3D6] bg-white text-[#29251F] text-xs tracking-[0.18em] uppercase font-medium"
               >
                 <User className="w-4 h-4 text-[#B99A60]" />
                 Photographer Profile &bull; ArunKumar N
               </Link>
               <Link
                 href="/contact#booking-form"
-                className="block w-full text-center py-3.5 bg-[#29251F] text-[#FAF8F2] text-xs tracking-[0.22em] uppercase font-medium"
+                className="block w-full text-center py-3.5 rounded-full bg-[#29251F] text-[#FAF8F2] text-xs tracking-[0.22em] uppercase font-medium"
               >
                 Book Your Event
               </Link>
@@ -257,7 +268,7 @@ export function Navbar({
                 href={buildWhatsAppUrl({ whatsappNumber })}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-center gap-2 w-full py-3.5 border border-[#B99A60] text-[#29251F] text-xs tracking-[0.2em] uppercase font-medium"
+                className="flex items-center justify-center gap-2 w-full py-3.5 rounded-full border border-[#B99A60] text-[#29251F] text-xs tracking-[0.2em] uppercase font-medium"
               >
                 <MessageCircle className="w-4 h-4 text-[#B99A60]" />
                 Chat on WhatsApp

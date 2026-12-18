@@ -1,16 +1,24 @@
 import crypto from "crypto";
 import { db } from "@/db";
-import { enquiries, payments } from "@/db/schema";
-import { desc, eq } from "drizzle-orm";
+import { enquiries, paymentWebhookEvents, payments } from "@/db/schema";
+import { and, desc, eq, isNull, notInArray } from "drizzle-orm";
 import { syncDocumentToFirestore } from "@/lib/firestore";
 import {
   PAYMENT_METHOD_OPTIONS,
   STUDIO_PAYMENT_CONFIG,
+  getPublicRazorpayKeyId,
   isPaymentsEnabled,
   isRazorpayConfigured,
   validateCustomerPaymentAmount,
 } from "./config";
-import { verifyPaymentTransaction } from "./verify";
+import {
+  createRazorpayTestOrder,
+  fetchRazorpayTestPayment,
+} from "./razorpay";
+import {
+  verifyPaymentTransaction,
+  verifyRazorpayWebhookSignature,
+} from "./verify";
 import { buildVerifiedPaymentReceipt } from "./receipt";
 import type {
   PaymentMethodId,
@@ -60,7 +68,20 @@ function serializePayment(row: typeof payments.$inferSelect): PaymentRecord {
   };
 }
 
-async function syncPaymentToFirestore(record: PaymentRecord): Promise<void> {
+/**
+ * Persists a VERIFIED payment record into Firestore (`payments` collection).
+ * Only called after cryptographic signature / Razorpay capture verification.
+ */
+async function syncVerifiedPaymentToFirestore(
+  record: PaymentRecord
+): Promise<void> {
+  if (
+    !record.verifiedAt ||
+    (record.paymentStatus !== "Paid" && record.paymentStatus !== "Partially Paid")
+  ) {
+    return;
+  }
+
   await syncDocumentToFirestore("payments", record.paymentId, {
     paymentId: record.paymentId,
     enquiryId: record.enquiryId,
@@ -99,9 +120,9 @@ export function isValidPaymentMethod(method: string): method is PaymentMethodId 
 }
 
 /**
- * Creates a server-side payment order record linked to an existing enquiry.
- * Validates the customer-entered INR amount strictly on the server against
- * configured transaction limits before saving or creating a gateway order.
+ * Creates a server-side payment record AND a real Razorpay Test Mode Order
+ * linked to an existing enquiry. Validates the INR amount strictly on the server.
+ * Unverified records stay in PostgreSQL only; Firestore receives verified records only.
  */
 export async function createPaymentOrder(params: {
   enquiryId: string;
@@ -141,12 +162,27 @@ export async function createPaymentOrder(params: {
 
   const gatewayAvailable = isRazorpayConfigured();
   const paymentId = generatePaymentId();
+
+  let gatewayOrderId = "";
+  if (gatewayAvailable) {
+    const order = await createRazorpayTestOrder({
+      amountInr: amountValidation.amount,
+      receipt: paymentId,
+      notes: {
+        enquiryId: enquiry.enquiryId,
+        paymentId,
+        customerName: enquiry.customerName,
+        paymentPurpose: purpose,
+        preferredMethod: safeMethod || "standard",
+      },
+    });
+    gatewayOrderId = order.id;
+  }
+
   const initialStatus: PaymentStatus = gatewayAvailable
     ? "Payment Initiated"
     : "Not Paid";
 
-  // Note: When Razorpay credentials are added, create the order via Razorpay Orders API
-  // using `amount: amountValidation.amount * 100` (paise) on the server and save the returned order.id.
   const [created] = await db
     .insert(payments)
     .values({
@@ -160,31 +196,28 @@ export async function createPaymentOrder(params: {
       paymentMethod: safeMethod,
       paymentStatus: initialStatus,
       gateway: STUDIO_PAYMENT_CONFIG.gateway,
-      gatewayOrderId: "",
+      gatewayOrderId,
       gatewayPaymentId: "",
       verifiedAt: null,
     })
     .returning();
 
   const record = serializePayment(created);
-  await syncPaymentToFirestore(record);
   await syncEnquiryPaymentStatus(enquiry.enquiryId, initialStatus);
 
   return {
     payment: record,
     gatewayAvailable,
     message: gatewayAvailable
-      ? "Payment order created. Ready to launch checkout."
+      ? "Razorpay Test Mode order initialized."
       : STUDIO_PAYMENT_CONFIG.unavailableMessage,
-    ...(gatewayAvailable
-      ? { razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID }
-      : {}),
+    ...(gatewayAvailable ? { razorpayKeyId: getPublicRazorpayKeyId() } : {}),
   };
 }
 
 /**
- * Initiates or retries payment for an enquiry using a server-validated INR amount.
- * Never marks a payment as Paid when Razorpay credentials are not active.
+ * Initiates or retries payment for an enquiry using a server-validated INR amount
+ * and generates a fresh Razorpay Test Mode order ID.
  */
 export async function initiatePayment(params: {
   enquiryId: string;
@@ -226,6 +259,22 @@ export async function initiatePayment(params: {
         throw new Error("This payment has already been verified.");
       }
 
+      let gatewayOrderId = "";
+      if (gatewayAvailable) {
+        const order = await createRazorpayTestOrder({
+          amountInr: amountValidation.amount,
+          receipt: existing.paymentId,
+          notes: {
+            enquiryId: existing.enquiryId,
+            paymentId: existing.paymentId,
+            customerName: existing.customerName,
+            paymentPurpose: purpose,
+            preferredMethod: params.paymentMethod,
+          },
+        });
+        gatewayOrderId = order.id;
+      }
+
       const nextStatus: PaymentStatus = gatewayAvailable
         ? "Payment Initiated"
         : "Not Paid";
@@ -237,24 +286,32 @@ export async function initiatePayment(params: {
           paymentMethod: params.paymentMethod,
           amount: amountValidation.amount,
           paymentStatus: nextStatus,
+          gatewayOrderId,
           updatedAt: new Date(),
         })
-        .where(eq(payments.id, existing.id))
+        .where(
+          and(
+            eq(payments.id, existing.id),
+            isNull(payments.verifiedAt),
+            notInArray(payments.paymentStatus, ["Paid", "Partially Paid"])
+          )
+        )
         .returning();
 
+      if (!updated) {
+        throw new Error("This payment has already been verified.");
+      }
+
       const record = serializePayment(updated);
-      await syncPaymentToFirestore(record);
       await syncEnquiryPaymentStatus(existing.enquiryId, nextStatus);
 
       return {
         payment: record,
         gatewayAvailable,
         message: gatewayAvailable
-          ? "Payment initiated. Please complete authorization."
+          ? "Razorpay Test Mode order initialized."
           : STUDIO_PAYMENT_CONFIG.unavailableMessage,
-        ...(gatewayAvailable
-          ? { razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID }
-          : {}),
+        ...(gatewayAvailable ? { razorpayKeyId: getPublicRazorpayKeyId() } : {}),
       };
     }
   }
@@ -267,17 +324,88 @@ export async function initiatePayment(params: {
   });
 }
 
+async function markPaymentVerified(params: {
+  existing: typeof payments.$inferSelect;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  verifiedAtIso: string;
+  gatewayMethod?: string;
+}): Promise<{
+  record: PaymentRecord;
+  receipt: VerifiedPaymentReceipt | null;
+  alreadyVerified: boolean;
+}> {
+  const { existing } = params;
+
+  const nextStatus: PaymentStatus =
+    existing.paymentPurpose === "Agreed Advance" ? "Partially Paid" : "Paid";
+
+  const verifiedMethod = params.gatewayMethod
+    ? params.gatewayMethod.toUpperCase()
+    : existing.paymentMethod;
+
+  const [updated] = await db
+    .update(payments)
+    .set({
+      paymentStatus: nextStatus,
+      paymentMethod: verifiedMethod,
+      gatewayOrderId: params.razorpayOrderId,
+      gatewayPaymentId: params.razorpayPaymentId,
+      verifiedAt: new Date(params.verifiedAtIso),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(payments.id, existing.id),
+        isNull(payments.verifiedAt),
+        notInArray(payments.paymentStatus, ["Paid", "Partially Paid"])
+      )
+    )
+    .returning();
+
+  let row = updated;
+  let alreadyVerified = false;
+  if (!row) {
+    alreadyVerified = true;
+    const [latest] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, existing.id))
+      .limit(1);
+    row = latest;
+  }
+
+  const record = serializePayment(row);
+  await syncVerifiedPaymentToFirestore(record);
+  await syncEnquiryPaymentStatus(record.enquiryId, record.paymentStatus);
+
+  const [enquiry] = await db
+    .select()
+    .from(enquiries)
+    .where(eq(enquiries.enquiryId, record.enquiryId))
+    .limit(1);
+
+  const receipt = enquiry
+    ? buildVerifiedPaymentReceipt({
+        payment: record,
+        eventType: enquiry.eventType,
+        eventDate: enquiry.eventDate,
+      })
+    : null;
+
+  return { record, receipt, alreadyVerified };
+}
+
 /**
- * Handles post-checkout verification and marks a payment Paid/Partially Paid
- * ONLY after server-side Razorpay signature + amount verification succeeds.
+ * Verifies Razorpay signature + server-fetched captured payment details and marks
+ * Paid/Partially Paid ONLY after verification succeeds. Idempotent if already verified
+ * with the same Razorpay payment ID.
  */
 export async function handlePaymentSuccess(params: {
   paymentId: string;
   razorpayOrderId: string;
   razorpayPaymentId: string;
   razorpaySignature: string;
-  gatewayPaidAmountPaise?: number;
-  gatewayCurrency?: string;
 }): Promise<{
   verified: boolean;
   payment?: PaymentRecord;
@@ -294,6 +422,22 @@ export async function handlePaymentSuccess(params: {
     return { verified: false, error: "Payment record not found." };
   }
 
+  // Idempotent return if this exact Razorpay payment was already verified (e.g., webhook arrived first)
+  if (
+    (existing.paymentStatus === "Paid" ||
+      existing.paymentStatus === "Partially Paid") &&
+    existing.verifiedAt &&
+    existing.gatewayPaymentId === params.razorpayPaymentId &&
+    existing.gatewayOrderId === params.razorpayOrderId
+  ) {
+    const record = serializePayment(existing);
+    const receipt = await getVerifiedReceiptForPayment({
+      paymentId: record.paymentId,
+      enquiryId: record.enquiryId,
+    });
+    return { verified: true, payment: record, receipt };
+  }
+
   if (
     existing.paymentStatus === "Paid" ||
     existing.paymentStatus === "Partially Paid" ||
@@ -303,7 +447,7 @@ export async function handlePaymentSuccess(params: {
   }
 
   if (
-    existing.gatewayOrderId &&
+    !existing.gatewayOrderId ||
     existing.gatewayOrderId !== params.razorpayOrderId
   ) {
     return { verified: false, error: "Gateway order reference mismatch." };
@@ -314,8 +458,6 @@ export async function handlePaymentSuccess(params: {
     razorpayPaymentId: params.razorpayPaymentId,
     razorpaySignature: params.razorpaySignature,
     expectedAmountInr: existing.amount,
-    gatewayPaidAmountPaise: params.gatewayPaidAmountPaise,
-    gatewayCurrency: params.gatewayCurrency,
   });
 
   if (!verification.verified) {
@@ -325,52 +467,221 @@ export async function handlePaymentSuccess(params: {
     };
   }
 
-  const nextStatus: PaymentStatus =
-    existing.paymentPurpose === "Agreed Advance" ? "Partially Paid" : "Paid";
+  const result = await markPaymentVerified({
+    existing,
+    razorpayOrderId: params.razorpayOrderId,
+    razorpayPaymentId: params.razorpayPaymentId,
+    verifiedAtIso: verification.verifiedAt || new Date().toISOString(),
+    gatewayMethod: verification.gatewayMethod,
+  });
 
-  const [updated] = await db
-    .update(payments)
-    .set({
-      paymentStatus: nextStatus,
-      gatewayOrderId: params.razorpayOrderId,
-      gatewayPaymentId: params.razorpayPaymentId,
-      verifiedAt: new Date(verification.verifiedAt || Date.now()),
-      updatedAt: new Date(),
+  return { verified: true, payment: result.record, receipt: result.receipt };
+}
+
+/**
+ * Processes Razorpay webhooks with raw-body HMAC signature verification and
+ * idempotent event deduplication (`payment_webhook_events` + atomic state checks).
+ */
+export async function processRazorpayWebhook(params: {
+  rawBody: string;
+  signature: string;
+  eventId?: string;
+}): Promise<{
+  ok: boolean;
+  statusCode: number;
+  duplicate?: boolean;
+  handledEvent?: string;
+  message: string;
+}> {
+  if (!process.env.RAZORPAY_WEBHOOK_SECRET?.trim()) {
+    return {
+      ok: false,
+      statusCode: 503,
+      message: "RAZORPAY_WEBHOOK_SECRET is not configured.",
+    };
+  }
+
+  if (!verifyRazorpayWebhookSignature(params.rawBody, params.signature)) {
+    return {
+      ok: false,
+      statusCode: 400,
+      message: "Invalid Razorpay webhook signature.",
+    };
+  }
+
+  let payload: {
+    event?: string;
+    payload?: {
+      payment?: {
+        entity?: {
+          id?: string;
+          order_id?: string;
+          amount?: number;
+          currency?: string;
+          status?: string;
+          captured?: boolean;
+          method?: string;
+          notes?: Record<string, string>;
+        };
+      };
+      order?: {
+        entity?: {
+          id?: string;
+          receipt?: string;
+          amount?: number;
+          amount_paid?: number;
+          status?: string;
+        };
+      };
+    };
+  };
+
+  try {
+    payload = JSON.parse(params.rawBody);
+  } catch {
+    return { ok: false, statusCode: 400, message: "Invalid webhook JSON body." };
+  }
+
+  const eventType = payload.event || "unknown";
+  const paymentEntity = payload.payload?.payment?.entity;
+  const orderEntity = payload.payload?.order?.entity;
+  const gatewayPaymentId = paymentEntity?.id || "";
+  const gatewayOrderId =
+    paymentEntity?.order_id || orderEntity?.id || "";
+
+  const eventKey =
+    params.eventId?.trim() ||
+    `${eventType}:${gatewayPaymentId || gatewayOrderId || crypto.createHash("sha256").update(params.rawBody).digest("hex")}`;
+
+  // Atomic idempotent deduplication insert
+  const insertedEvent = await db
+    .insert(paymentWebhookEvents)
+    .values({
+      eventKey,
+      eventType,
+      gatewayOrderId,
+      gatewayPaymentId,
     })
-    .where(eq(payments.id, existing.id))
+    .onConflictDoNothing({ target: paymentWebhookEvents.eventKey })
     .returning();
 
-  const record = serializePayment(updated);
-  await syncPaymentToFirestore(record);
-  await syncEnquiryPaymentStatus(existing.enquiryId, nextStatus);
+  if (insertedEvent.length === 0) {
+    return {
+      ok: true,
+      statusCode: 200,
+      duplicate: true,
+      handledEvent: eventType,
+      message: "Duplicate webhook ignored idempotently.",
+    };
+  }
 
-  const [enquiry] = await db
-    .select()
-    .from(enquiries)
-    .where(eq(enquiries.enquiryId, existing.enquiryId))
-    .limit(1);
+  if (eventType !== "payment.captured" && eventType !== "order.paid" && eventType !== "payment.failed") {
+    return {
+      ok: true,
+      statusCode: 200,
+      handledEvent: eventType,
+      message: `Webhook event "${eventType}" acknowledged.`,
+    };
+  }
 
-  const receipt = enquiry
-    ? buildVerifiedPaymentReceipt({
-        payment: record,
-        eventType: enquiry.eventType,
-        eventDate: enquiry.eventDate,
-      })
-    : null;
+  // Locate internal payment record by note.paymentId, receipt, or gatewayOrderId
+  const notePaymentId = paymentEntity?.notes?.paymentId || orderEntity?.receipt || "";
+  let existing: typeof payments.$inferSelect | undefined;
 
-  return { verified: true, payment: record, receipt };
+  if (notePaymentId) {
+    const [byId] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.paymentId, notePaymentId))
+      .limit(1);
+    existing = byId;
+  }
+
+  if (!existing && gatewayOrderId) {
+    const [byOrder] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.gatewayOrderId, gatewayOrderId))
+      .limit(1);
+    existing = byOrder;
+  }
+
+  if (!existing) {
+    return {
+      ok: true,
+      statusCode: 200,
+      handledEvent: eventType,
+      message: "Webhook verified; no matching studio payment record found.",
+    };
+  }
+
+  if (eventType === "payment.failed") {
+    await updateUnverifiedStatus(existing.paymentId, existing.enquiryId, "Failed");
+    return {
+      ok: true,
+      statusCode: 200,
+      handledEvent: eventType,
+      message: "Failed payment webhook recorded safely.",
+    };
+  }
+
+  // Verify captured payment via live Razorpay lookup when available + check amount/currency
+  if (!gatewayPaymentId || !gatewayOrderId) {
+    return {
+      ok: false,
+      statusCode: 400,
+      handledEvent: eventType,
+      message: "Webhook payload missing Razorpay payment or order identifier.",
+    };
+  }
+
+  const expectedPaise = Math.round(existing.amount * 100);
+  const livePayment = await fetchRazorpayTestPayment(gatewayPaymentId);
+
+  if (
+    (livePayment.order_id && livePayment.order_id !== gatewayOrderId) ||
+    (existing.gatewayOrderId && existing.gatewayOrderId !== gatewayOrderId) ||
+    livePayment.amount !== expectedPaise ||
+    livePayment.currency.toUpperCase() !== "INR" ||
+    livePayment.status !== "captured" ||
+    !livePayment.captured
+  ) {
+    return {
+      ok: false,
+      statusCode: 400,
+      handledEvent: eventType,
+      message: "Webhook payment details failed server-side amount/capture verification.",
+    };
+  }
+
+  await markPaymentVerified({
+    existing,
+    razorpayOrderId: gatewayOrderId,
+    razorpayPaymentId: gatewayPaymentId,
+    verifiedAtIso: new Date().toISOString(),
+    gatewayMethod: livePayment.method || paymentEntity?.method,
+  });
+
+  return {
+    ok: true,
+    statusCode: 200,
+    handledEvent: eventType,
+    message: "Webhook verified and payment persisted.",
+  };
 }
 
 export async function handlePaymentFailure(
-  paymentId: string
+  paymentId: string,
+  enquiryId?: string
 ): Promise<PaymentRecord | null> {
-  return updateUnverifiedStatus(paymentId, "Failed");
+  return updateUnverifiedStatus(paymentId, enquiryId, "Failed");
 }
 
 export async function handlePaymentCancellation(
-  paymentId: string
+  paymentId: string,
+  enquiryId?: string
 ): Promise<PaymentRecord | null> {
-  return updateUnverifiedStatus(paymentId, "Cancelled");
+  return updateUnverifiedStatus(paymentId, enquiryId, "Cancelled");
 }
 
 export async function retryPayment(params: {
@@ -385,6 +696,7 @@ export async function retryPayment(params: {
 
 async function updateUnverifiedStatus(
   paymentId: string,
+  enquiryId: string | undefined,
   nextStatus: "Failed" | "Cancelled"
 ): Promise<PaymentRecord | null> {
   const [existing] = await db
@@ -394,6 +706,7 @@ async function updateUnverifiedStatus(
     .limit(1);
 
   if (!existing) return null;
+  if (enquiryId && existing.enquiryId !== enquiryId) return null;
 
   if (
     existing.paymentStatus === "Paid" ||
@@ -406,11 +719,20 @@ async function updateUnverifiedStatus(
   const [updated] = await db
     .update(payments)
     .set({ paymentStatus: nextStatus, updatedAt: new Date() })
-    .where(eq(payments.id, existing.id))
+    .where(
+      and(
+        eq(payments.id, existing.id),
+        isNull(payments.verifiedAt),
+        notInArray(payments.paymentStatus, ["Paid", "Partially Paid"])
+      )
+    )
     .returning();
 
+  if (!updated) {
+    throw new Error("Verified payment records cannot be modified.");
+  }
+
   const record = serializePayment(updated);
-  await syncPaymentToFirestore(record);
   await syncEnquiryPaymentStatus(existing.enquiryId, nextStatus);
   return record;
 }

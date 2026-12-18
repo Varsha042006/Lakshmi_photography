@@ -1,5 +1,9 @@
 import crypto from "crypto";
 import { isRazorpayConfigured } from "./config";
+import {
+  captureRazorpayTestPayment,
+  fetchRazorpayTestPayment,
+} from "./razorpay";
 
 export interface RazorpayVerificationInput {
   razorpayOrderId: string;
@@ -7,16 +11,13 @@ export interface RazorpayVerificationInput {
   razorpaySignature: string;
   /** Expected server-side payment amount in INR */
   expectedAmountInr: number;
-  /** Actual gateway payment amount in paise fetched from Razorpay server API */
-  gatewayPaidAmountPaise?: number;
-  /** Actual gateway currency fetched from Razorpay server API */
-  gatewayCurrency?: string;
 }
 
 export interface PaymentVerificationResult {
   verified: boolean;
   reason?: string;
   verifiedAt?: string;
+  gatewayMethod?: string;
 }
 
 /**
@@ -51,7 +52,7 @@ export function verifyRazorpaySignature(
 }
 
 /**
- * Verifies a Razorpay webhook payload signature against `RAZORPAY_WEBHOOK_SECRET`.
+ * Verifies a Razorpay webhook raw payload signature against `RAZORPAY_WEBHOOK_SECRET`.
  */
 export function verifyRazorpayWebhookSignature(
   rawBody: string,
@@ -72,11 +73,13 @@ export function verifyRazorpayWebhookSignature(
 }
 
 /**
- * Server-side verification gate. Refuses to mark any payment as Paid unless:
- * 1. Razorpay credentials are active,
- * 2. The cryptographic HMAC-SHA256 signature is valid, and
- * 3. When verified via Razorpay Payments/Orders API, the paid amount matches
- *    the exact server-side INR record (`expectedAmountInr * 100` paise).
+ * Full server-side Razorpay verification gate:
+ * 1. Ensures Razorpay Test Mode credentials are configured,
+ * 2. Validates the HMAC-SHA256 signature (`order_id|payment_id`),
+ * 3. Fetches the payment directly from Razorpay's API to verify `order_id`,
+ *    `INR` currency, exact expected amount (`expectedAmountInr * 100` paise),
+ *    and that the payment status is `captured` (auto-capturing an `authorized`
+ *    payment first if needed).
  */
 export async function verifyPaymentTransaction(
   input: RazorpayVerificationInput
@@ -85,7 +88,7 @@ export async function verifyPaymentTransaction(
     return {
       verified: false,
       reason:
-        "Payment verification is unavailable until Razorpay API credentials are configured.",
+        "Payment verification is unavailable until Razorpay Test API credentials are configured.",
     };
   }
 
@@ -93,33 +96,66 @@ export async function verifyPaymentTransaction(
   if (!signatureValid) {
     return {
       verified: false,
-      reason: "Invalid payment signature.",
+      reason: "Invalid Razorpay payment signature.",
     };
   }
 
-  const expectedPaise = Math.round(input.expectedAmountInr * 100);
-  if (
-    typeof input.gatewayPaidAmountPaise === "number" &&
-    input.gatewayPaidAmountPaise !== expectedPaise
-  ) {
+  try {
+    let gatewayPayment = await fetchRazorpayTestPayment(input.razorpayPaymentId);
+
+    if (
+      gatewayPayment.order_id &&
+      gatewayPayment.order_id !== input.razorpayOrderId
+    ) {
+      return {
+        verified: false,
+        reason: "Razorpay order ID mismatch during server verification.",
+      };
+    }
+
+    const expectedPaise = Math.round(input.expectedAmountInr * 100);
+    if (gatewayPayment.amount !== expectedPaise) {
+      return {
+        verified: false,
+        reason: "Paid amount mismatch detected during server verification.",
+      };
+    }
+
+    if (gatewayPayment.currency.toUpperCase() !== "INR") {
+      return {
+        verified: false,
+        reason: "Invalid payment currency detected during server verification.",
+      };
+    }
+
+    if (gatewayPayment.status === "authorized" && !gatewayPayment.captured) {
+      gatewayPayment = await captureRazorpayTestPayment(
+        input.razorpayPaymentId,
+        input.expectedAmountInr
+      );
+    }
+
+    if (gatewayPayment.status !== "captured" || !gatewayPayment.captured) {
+      return {
+        verified: false,
+        reason:
+          gatewayPayment.error_description ||
+          `Payment is not captured on Razorpay (status: "${gatewayPayment.status}").`,
+      };
+    }
+
+    return {
+      verified: true,
+      verifiedAt: new Date().toISOString(),
+      gatewayMethod: gatewayPayment.method,
+    };
+  } catch (err) {
     return {
       verified: false,
-      reason: "Paid amount mismatch detected during server verification.",
+      reason:
+        err instanceof Error
+          ? err.message
+          : "Unable to confirm payment status with Razorpay.",
     };
   }
-
-  if (
-    input.gatewayCurrency &&
-    input.gatewayCurrency.toUpperCase() !== "INR"
-  ) {
-    return {
-      verified: false,
-      reason: "Invalid payment currency detected during server verification.",
-    };
-  }
-
-  return {
-    verified: true,
-    verifiedAt: new Date().toISOString(),
-  };
 }

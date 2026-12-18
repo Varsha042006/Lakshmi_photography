@@ -123,11 +123,11 @@ export function ServicesShowcase({
                   </EditorialReveal>
 
                   <div className="w-full bg-white p-3 sm:p-4 border border-[#B99A60]/45 shadow-[0_30px_70px_rgba(41,37,31,0.13)]">
-                    <div className="w-full aspect-[16/9] max-h-[680px] overflow-hidden bg-[#29251F]">
+                    <div className="w-full aspect-[16/9] overflow-hidden bg-[#29251F]">
                       <SmoothVideoPlayer
                         src={service.imageUrl}
                         fit="cover"
-                        objectPosition="50% 25%"
+                        objectPosition="50% 50%"
                         label={`${displayTitle} highlight film`}
                       />
                     </div>

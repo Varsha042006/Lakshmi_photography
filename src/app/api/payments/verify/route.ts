@@ -1,17 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sanitizeString } from "@/utils/validation";
+import { checkRateLimit, sanitizeString } from "@/utils/validation";
 import { handlePaymentSuccess } from "@/lib/payment/service";
 import { isRazorpayConfigured } from "@/lib/payment/config";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
+  const ip =
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  const rate = checkRateLimit(`payment-verify:${ip}`, 15, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      {
+        verified: false,
+        error: `Too many verification requests. Please wait ${rate.retryAfterSec} seconds.`,
+      },
+      { status: 429 }
+    );
+  }
+
   if (!isRazorpayConfigured()) {
     return NextResponse.json(
       {
         verified: false,
         error:
-          "Payment verification is unavailable until Razorpay API credentials are configured.",
+          "Payment verification is unavailable until Razorpay Test API credentials are configured.",
       },
       { status: 503 }
     );

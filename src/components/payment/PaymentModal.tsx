@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   AlertCircle,
   Building2,
   CheckCircle2,
   CreditCard,
+  FlaskConical,
   IndianRupee,
   Info,
   Loader2,
@@ -30,6 +31,80 @@ import type {
 } from "@/types/payment";
 import { PaymentReceiptCard } from "./PaymentReceiptCard";
 
+declare global {
+  interface Window {
+    Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayInstance;
+  }
+}
+
+interface RazorpaySuccessResponse {
+  razorpay_payment_id: string;
+  razorpay_order_id: string;
+  razorpay_signature: string;
+}
+
+interface RazorpayFailureResponse {
+  error?: {
+    code?: string;
+    description?: string;
+    reason?: string;
+  };
+}
+
+interface RazorpayCheckoutOptions {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  order_id: string;
+  prefill?: {
+    name?: string;
+    contact?: string;
+  };
+  notes?: Record<string, string>;
+  theme?: {
+    color?: string;
+  };
+  modal?: {
+    ondismiss?: () => void;
+    escape?: boolean;
+    backdropclose?: boolean;
+  };
+  handler: (response: RazorpaySuccessResponse) => void;
+}
+
+interface RazorpayInstance {
+  open: () => void;
+  on: (
+    event: "payment.failed",
+    callback: (response: RazorpayFailureResponse) => void
+  ) => void;
+}
+
+let razorpayScriptPromise: Promise<boolean> | null = null;
+
+function loadRazorpayCheckoutScript(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+
+  if (!razorpayScriptPromise) {
+    razorpayScriptPromise = new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      script.onload = () => resolve(Boolean(window.Razorpay));
+      script.onerror = () => {
+        razorpayScriptPromise = null;
+        resolve(false);
+      };
+      document.body.appendChild(script);
+    });
+  }
+
+  return razorpayScriptPromise;
+}
+
 export interface PaymentEnquiryContext {
   enquiryId: string;
   customerName: string;
@@ -44,8 +119,13 @@ interface PaymentModalProps {
   open: boolean;
   enquiry: PaymentEnquiryContext;
   initialConfig: PublicPaymentConfig;
+  initialReceipt?: VerifiedPaymentReceipt | null;
   onCloseWithoutPayment: (latestStatus?: PaymentStatus) => void;
   onPaymentStatusChange?: (status: PaymentStatus) => void;
+  onPaymentVerified?: (
+    status: PaymentStatus,
+    receipt: VerifiedPaymentReceipt | null
+  ) => void;
 }
 
 const METHOD_GROUPS: { group: PaymentMethodGroup; title: string }[] = [
@@ -74,8 +154,10 @@ export function PaymentModal({
   open,
   enquiry,
   initialConfig,
+  initialReceipt = null,
   onCloseWithoutPayment,
   onPaymentStatusChange,
+  onPaymentVerified,
 }: PaymentModalProps) {
   const shouldReduceMotion = useReducedMotion();
   const [refreshedConfig, setRefreshedConfig] =
@@ -91,11 +173,20 @@ export function PaymentModal({
     useState<PaymentMethodId>("upi_gpay");
 
   const [paymentId, setPaymentId] = useState("");
-  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("Not Paid");
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>(
+    enquiry.paymentStatus || "Not Paid"
+  );
   const [submitting, setSubmitting] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState("");
   const [gatewayMessage, setGatewayMessage] = useState("");
-  const [verifiedReceipt] = useState<VerifiedPaymentReceipt | null>(null);
+  const [verifiedReceipt, setVerifiedReceipt] =
+    useState<VerifiedPaymentReceipt | null>(initialReceipt);
+
+  const activeReceipt = verifiedReceipt ?? initialReceipt;
+
+  // Refs prevent race conditions inside Razorpay checkout callbacks
+  const checkoutSettledRef = useRef(false);
 
   const trimmedAmount = amountInput.trim();
   const parsedAmount = trimmedAmount === "" ? NaN : Number(trimmedAmount);
@@ -110,17 +201,21 @@ export function PaymentModal({
     parsedAmount <= config.maxAmountInr;
 
   const handleClose = useCallback(async () => {
+    if (verifying) return;
+
     if (
       paymentId &&
-      paymentStatus !== "Paid" &&
-      paymentStatus !== "Partially Paid" &&
-      paymentStatus !== "Not Paid"
+      paymentStatus === "Payment Initiated"
     ) {
       try {
         await fetch("/api/payments/status", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ paymentId, action: "cancel" }),
+          body: JSON.stringify({
+            paymentId,
+            enquiryId: enquiry.enquiryId,
+            action: "cancel",
+          }),
         });
         setPaymentStatus("Cancelled");
         onPaymentStatusChange?.("Cancelled");
@@ -131,7 +226,14 @@ export function PaymentModal({
       }
     }
     onCloseWithoutPayment(paymentStatus);
-  }, [onCloseWithoutPayment, onPaymentStatusChange, paymentId, paymentStatus]);
+  }, [
+    enquiry.enquiryId,
+    onCloseWithoutPayment,
+    onPaymentStatusChange,
+    paymentId,
+    paymentStatus,
+    verifying,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -154,6 +256,152 @@ export function PaymentModal({
     setAmountConfirmed(false);
     setError("");
     setGatewayMessage("");
+  };
+
+  const launchRazorpayCheckout = async (params: {
+    razorpayKeyId: string;
+    paymentId: string;
+    orderId: string;
+    amountInr: number;
+  }) => {
+    const loaded = await loadRazorpayCheckoutScript();
+    if (!loaded || !window.Razorpay) {
+      setError(
+        "Unable to load Razorpay Checkout script. Please check your internet connection and retry."
+      );
+      return;
+    }
+
+    checkoutSettledRef.current = false;
+    const digitsPhone = enquiry.customerPhone.replace(/\D/g, "");
+    const prefillPhone =
+      digitsPhone.length === 10
+        ? `+91${digitsPhone}`
+        : digitsPhone.length === 12 && digitsPhone.startsWith("91")
+        ? `+${digitsPhone}`
+        : enquiry.customerPhone;
+
+    const rzp = new window.Razorpay({
+      key: params.razorpayKeyId,
+      amount: params.amountInr * 100,
+      currency: "INR",
+      name: "Lakshmi Photography",
+      description: `${selectedPurpose} • Enquiry ${enquiry.enquiryId}`,
+      order_id: params.orderId,
+      prefill: {
+        name: enquiry.customerName,
+        contact: prefillPhone,
+      },
+      notes: {
+        enquiryId: enquiry.enquiryId,
+        paymentId: params.paymentId,
+        eventType: enquiry.eventType,
+        preferredMethod: selectedMethod,
+      },
+      theme: {
+        color: "#B99A60",
+      },
+      modal: {
+        escape: true,
+        backdropclose: false,
+        ondismiss: async () => {
+          if (checkoutSettledRef.current) return;
+          checkoutSettledRef.current = true;
+          try {
+            await fetch("/api/payments/status", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                paymentId: params.paymentId,
+                enquiryId: enquiry.enquiryId,
+                action: "cancel",
+              }),
+            });
+          } catch {
+            // Non-blocking
+          }
+          setPaymentStatus("Cancelled");
+          onPaymentStatusChange?.("Cancelled");
+          setGatewayMessage(
+            "Payment window closed before completion. Your booking enquiry remains saved—you may retry or continue without paying."
+          );
+        },
+      },
+      handler: async (response) => {
+        checkoutSettledRef.current = true;
+        setVerifying(true);
+        setError("");
+        setGatewayMessage("");
+
+        try {
+          const verifyRes = await fetch("/api/payments/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              paymentId: params.paymentId,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            }),
+          });
+
+          const verifyData = await verifyRes.json();
+          if (!verifyRes.ok || !verifyData.verified) {
+            await fetch("/api/payments/status", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                paymentId: params.paymentId,
+                enquiryId: enquiry.enquiryId,
+                action: "fail",
+              }),
+            }).catch(() => {});
+            setPaymentStatus("Failed");
+            onPaymentStatusChange?.("Failed");
+            setError(
+              verifyData.error ||
+                "Server verification failed. Please retry or contact Lakshmi Photography."
+            );
+            return;
+          }
+
+          const nextStatus: PaymentStatus =
+            verifyData.payment?.paymentStatus || "Paid";
+          setPaymentStatus(nextStatus);
+          onPaymentStatusChange?.(nextStatus);
+          setVerifiedReceipt(verifyData.receipt ?? null);
+          onPaymentVerified?.(nextStatus, verifyData.receipt ?? null);
+        } catch {
+          setError(
+            "Network error while verifying your payment. Your enquiry stays saved—please check with the studio before retrying."
+          );
+        } finally {
+          setVerifying(false);
+        }
+      },
+    });
+
+    rzp.on("payment.failed", async (failResp) => {
+      checkoutSettledRef.current = true;
+      await fetch("/api/payments/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentId: params.paymentId,
+          enquiryId: enquiry.enquiryId,
+          action: "fail",
+        }),
+      }).catch(() => {});
+
+      setPaymentStatus("Failed");
+      onPaymentStatusChange?.("Failed");
+      setError(
+        failResp?.error?.description ||
+          "Payment could not be completed. Your booking enquiry remains saved—you may retry or continue without paying."
+      );
+    });
+
+    rzp.open();
   };
 
   const refreshConfigAndInitiate = async () => {
@@ -214,8 +462,9 @@ export function PaymentModal({
         return;
       }
 
-      if (data.payment?.paymentId) {
-        setPaymentId(data.payment.paymentId);
+      const createdPaymentId = data.payment?.paymentId || paymentId;
+      if (createdPaymentId) {
+        setPaymentId(createdPaymentId);
       }
 
       const nextStatus: PaymentStatus =
@@ -223,7 +472,7 @@ export function PaymentModal({
       setPaymentStatus(nextStatus);
       onPaymentStatusChange?.(nextStatus);
 
-      if (!data.gatewayAvailable) {
+      if (!data.gatewayAvailable || !data.razorpayKeyId || !data.payment?.gatewayOrderId) {
         setGatewayMessage(
           data.message ||
             "Online payment integration is coming soon. Please contact Lakshmi Photography for payment assistance."
@@ -231,19 +480,22 @@ export function PaymentModal({
         return;
       }
 
-      // Future Razorpay Standard Checkout integration point:
-      // Launch window.Razorpay({ key: data.razorpayKeyId, order_id: data.payment.gatewayOrderId,
-      // amount: data.payment.amount * 100, currency: "INR", handler: verifyPaymentCallback })
-      // and POST signature payload to `/api/payments/verify`.
-      setGatewayMessage(
-        "Payment session initialized. Waiting for verified Razorpay checkout completion."
-      );
+      await launchRazorpayCheckout({
+        razorpayKeyId: data.razorpayKeyId,
+        paymentId: createdPaymentId,
+        orderId: data.payment.gatewayOrderId,
+        amountInr: data.payment.amount,
+      });
     } catch {
       if (paymentId) {
         await fetch("/api/payments/status", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ paymentId, action: "fail" }),
+          body: JSON.stringify({
+            paymentId,
+            enquiryId: enquiry.enquiryId,
+            action: "fail",
+          }),
         }).catch(() => {});
         setPaymentStatus("Failed");
         onPaymentStatusChange?.("Failed");
@@ -288,10 +540,17 @@ export function PaymentModal({
             <div className="bg-white border-b border-[#EAE3D6] px-5 sm:px-8 py-4 flex items-center justify-between gap-4">
               <Logo variant="dark" href="" />
               <div className="flex items-center gap-3">
-                <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] tracking-[0.2em] uppercase text-[#817363]">
-                  <Lock className="w-3.5 h-3.5 text-[#B99A60]" />
-                  Optional Studio Payment
-                </span>
+                {config.gatewayConfigured && config.razorpayMode === "test" ? (
+                  <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-200 text-[10px] tracking-[0.18em] uppercase text-amber-800">
+                    <FlaskConical className="w-3.5 h-3.5" />
+                    Test Mode
+                  </span>
+                ) : (
+                  <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] tracking-[0.2em] uppercase text-[#817363]">
+                    <Lock className="w-3.5 h-3.5 text-[#B99A60]" />
+                    Optional Studio Payment
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleClose()}
@@ -303,12 +562,12 @@ export function PaymentModal({
               </div>
             </div>
 
-            {verifiedReceipt ? (
-              <div className="p-5 sm:p-8">
+            {activeReceipt ? (
+              <div className="p-5 sm:p-8 max-h-[82vh] overflow-y-auto">
                 <PaymentReceiptCard
-                  receipt={verifiedReceipt}
+                  receipt={activeReceipt}
                   onDone={() =>
-                    onCloseWithoutPayment(verifiedReceipt.paymentStatus)
+                    onCloseWithoutPayment(activeReceipt.paymentStatus)
                   }
                 />
               </div>
@@ -377,6 +636,36 @@ export function PaymentModal({
                     discussed the payment amount yet.
                   </p>
                 </div>
+
+                {/* Test Mode UPI / Cards / Netbanking Sandbox Note */}
+                {config.gatewayConfigured && config.razorpayMode === "test" && (
+                  <div className="flex items-start gap-3 bg-amber-50/70 border border-amber-200 p-4 text-xs text-amber-950">
+                    <FlaskConical className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-1 leading-relaxed">
+                      <p className="font-medium uppercase tracking-[0.14em] text-[10px] text-amber-900">
+                        Razorpay Test Mode Guide (Sandbox Only)
+                      </p>
+                      <p>
+                        <strong>UPI Testing:</strong> Enter{" "}
+                        <code className="px-1.5 py-0.5 bg-white border border-amber-200 font-mono">
+                          success@razorpay
+                        </code>{" "}
+                        (for success) or{" "}
+                        <code className="px-1.5 py-0.5 bg-white border border-amber-200 font-mono">
+                          failure@razorpay
+                        </code>{" "}
+                        (for failure) inside Razorpay Checkout. Do{" "}
+                        <strong>not</strong> enter a real UPI ID or scan the
+                        Test Mode QR code with a live UPI app.
+                      </p>
+                      <p>
+                        <strong>Cards &amp; Net Banking:</strong> Select any
+                        supported Razorpay test card or test Net Banking option
+                        in the checkout popup.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Customer-Entered INR Amount & Confirmation */}
                 <div className="bg-white border border-[#EAE3D6] p-4 sm:p-6 space-y-4">
@@ -485,16 +774,16 @@ export function PaymentModal({
                   </label>
                 </div>
 
-                {/* Payment Methods UI (Ready for Razorpay Standard Checkout) */}
+                {/* Payment Methods UI (Razorpay Standard Checkout) */}
                 <div className="space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                     <p className="text-[11px] tracking-[0.22em] uppercase text-[#817363]">
-                      Payment Methods
+                      Supported Payment Methods
                     </p>
                     <p className="text-[11px] text-[#817363]">
                       {config.gatewayConfigured
-                        ? "Razorpay Standard Checkout"
-                        : "Razorpay Standard Checkout ready • Credentials pending"}
+                        ? "Razorpay Standard Checkout (Test Mode)"
+                        : "Razorpay credentials pending"}
                     </p>
                   </div>
 
@@ -562,12 +851,25 @@ export function PaymentModal({
                   <p className="leading-relaxed">
                     Security &amp; Verification: Lakshmi Photography never
                     collects or stores card numbers, CVV, or UPI PINs. All
-                    submitted amounts are validated on our server and verified
-                    against Razorpay before any payment is marked successful.
+                    payments are created via Razorpay Orders and verified
+                    cryptographically on our server before issuing a receipt.
                   </p>
                 </div>
 
-                {/* Validation Error / Coming Soon Notice */}
+                {/* Verifying Banner */}
+                {verifying && (
+                  <div
+                    role="status"
+                    className="flex items-center gap-3 p-4 bg-white border border-[#B99A60] text-xs sm:text-sm text-[#29251F]"
+                  >
+                    <Loader2 className="w-4 h-4 text-[#B99A60] animate-spin shrink-0" />
+                    <p>
+                      Verifying your Razorpay signature and amount on our server...
+                    </p>
+                  </div>
+                )}
+
+                {/* Validation Error / Notice */}
                 {error && (
                   <div
                     role="alert"
@@ -604,18 +906,19 @@ export function PaymentModal({
                 <div className="pt-2 border-t border-[#EAE3D6] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                   <button
                     type="button"
+                    disabled={verifying}
                     onClick={() => void handleClose()}
-                    className="px-6 py-3.5 border border-[#B99A60]/60 bg-white text-[#29251F] text-[11px] tracking-[0.2em] uppercase hover:border-[#29251F] transition-colors text-center"
+                    className="px-6 py-3.5 border border-[#B99A60]/60 bg-white text-[#29251F] text-[11px] tracking-[0.2em] uppercase hover:border-[#29251F] transition-colors text-center disabled:opacity-60"
                   >
                     Continue Without Payment
                   </button>
 
                   <div className="flex flex-col sm:flex-row gap-3">
-                    {gatewayMessage ? (
+                    {gatewayMessage || paymentStatus === "Failed" || paymentStatus === "Cancelled" ? (
                       <button
                         type="button"
                         onClick={() => void refreshConfigAndInitiate()}
-                        disabled={submitting || !isWithinLimits || !amountConfirmed}
+                        disabled={submitting || verifying || !isWithinLimits || !amountConfirmed}
                         className="inline-flex items-center justify-center gap-2 px-7 py-3.5 bg-[#29251F] text-[#FAF8F2] text-[11px] tracking-[0.2em] uppercase hover:bg-[#B99A60] hover:text-[#29251F] transition-colors disabled:opacity-60"
                       >
                         {submitting ? (
@@ -629,7 +932,7 @@ export function PaymentModal({
                       <button
                         type="button"
                         onClick={() => void refreshConfigAndInitiate()}
-                        disabled={submitting || !isWithinLimits || !amountConfirmed}
+                        disabled={submitting || verifying || !isWithinLimits || !amountConfirmed}
                         className="inline-flex items-center justify-center gap-2 px-7 py-3.5 bg-[#29251F] text-[#FAF8F2] text-[11px] tracking-[0.2em] uppercase font-medium hover:bg-[#B99A60] hover:text-[#29251F] transition-colors disabled:opacity-60"
                       >
                         {submitting ? (
@@ -639,9 +942,9 @@ export function PaymentModal({
                         )}
                         <span>
                           {submitting
-                            ? "Checking Payment Gateway..."
+                            ? "Opening Razorpay..."
                             : isWithinLimits && amountConfirmed
-                            ? `Confirm & Proceed (${formatINR(parsedAmount)})`
+                            ? `Pay ${formatINR(parsedAmount)} Securely`
                             : "Confirm Amount to Proceed"}
                         </span>
                       </button>

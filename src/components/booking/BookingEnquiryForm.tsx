@@ -4,7 +4,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Loader2, MessageCircle, Wallet } from "lucide-react";
 import { EVENT_TYPES } from "@/types";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
-import type { PaymentStatus, PublicPaymentConfig } from "@/types/payment";
+import type {
+  PaymentStatus,
+  PublicPaymentConfig,
+  VerifiedPaymentReceipt,
+} from "@/types/payment";
 import { PaymentModal } from "@/components/payment/PaymentModal";
 
 const DEFAULT_PUBLIC_PAYMENT_CONFIG: PublicPaymentConfig = {
@@ -14,6 +18,7 @@ const DEFAULT_PUBLIC_PAYMENT_CONFIG: PublicPaymentConfig = {
   maxAmountInr: 500000,
   gateway: "razorpay",
   gatewayConfigured: false,
+  razorpayMode: "unconfigured",
   unavailableMessage:
     "Online payment integration is coming soon. Please contact Lakshmi Photography for payment assistance.",
 };
@@ -57,6 +62,8 @@ export function BookingEnquiryForm({
     useState<PublicPaymentConfig | null>(null);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [continuedWithoutPayment, setContinuedWithoutPayment] = useState(false);
+  const [verifiedReceipt, setVerifiedReceipt] =
+    useState<VerifiedPaymentReceipt | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -133,6 +140,7 @@ export function BookingEnquiryForm({
         paymentStatus: data.enquiry.paymentStatus || "Not Paid",
       });
       setContinuedWithoutPayment(false);
+      setVerifiedReceipt(null);
 
       setCustomerName("");
       setPhone("");
@@ -220,27 +228,40 @@ export function BookingEnquiryForm({
           )}
 
           <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-2">
-            {showPayNow && (
+            {verifiedReceipt ? (
               <button
                 type="button"
-                onClick={() => {
-                  setContinuedWithoutPayment(false);
-                  setPaymentModalOpen(true);
-                }}
+                onClick={() => setPaymentModalOpen(true)}
                 className="inline-flex items-center justify-center gap-2 px-7 py-3.5 bg-[#B99A60] text-[#29251F] text-xs tracking-[0.2em] uppercase font-medium hover:bg-[#29251F] hover:text-[#FAF8F2] transition-colors"
               >
-                <Wallet className="w-4 h-4" />
-                Pay Now
+                <CheckCircle2 className="w-4 h-4" />
+                View Payment Receipt
               </button>
-            )}
+            ) : (
+              <>
+                {showPayNow && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContinuedWithoutPayment(false);
+                      setPaymentModalOpen(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-2 px-7 py-3.5 bg-[#B99A60] text-[#29251F] text-xs tracking-[0.2em] uppercase font-medium hover:bg-[#29251F] hover:text-[#FAF8F2] transition-colors"
+                  >
+                    <Wallet className="w-4 h-4" />
+                    Pay Now
+                  </button>
+                )}
 
-            <button
-              type="button"
-              onClick={() => setContinuedWithoutPayment(true)}
-              className="px-6 py-3.5 border border-[#29251F] text-[#29251F] text-xs tracking-[0.2em] uppercase hover:bg-[#29251F] hover:text-[#FAF8F2] transition-colors"
-            >
-              Continue Without Payment
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setContinuedWithoutPayment(true)}
+                  className="px-6 py-3.5 border border-[#29251F] text-[#29251F] text-xs tracking-[0.2em] uppercase hover:bg-[#29251F] hover:text-[#FAF8F2] transition-colors"
+                >
+                  Continue Without Payment
+                </button>
+              </>
+            )}
 
             <a
               href={waUrl}
@@ -259,6 +280,7 @@ export function BookingEnquiryForm({
               onClick={() => {
                 setSubmittedEnquiry(null);
                 setContinuedWithoutPayment(false);
+                setVerifiedReceipt(null);
               }}
               className="text-[11px] tracking-[0.2em] uppercase text-[#817363] hover:text-[#29251F] underline underline-offset-4"
             >
@@ -272,14 +294,23 @@ export function BookingEnquiryForm({
             open={paymentModalOpen}
             enquiry={submittedEnquiry}
             initialConfig={activePaymentConfig}
+            initialReceipt={verifiedReceipt}
             onPaymentStatusChange={(status) =>
               setSubmittedEnquiry((prev) =>
                 prev ? { ...prev, paymentStatus: status } : prev
               )
             }
+            onPaymentVerified={(status, receipt) => {
+              setSubmittedEnquiry((prev) =>
+                prev ? { ...prev, paymentStatus: status } : prev
+              );
+              setVerifiedReceipt(receipt);
+            }}
             onCloseWithoutPayment={(latestStatus) => {
               setPaymentModalOpen(false);
-              setContinuedWithoutPayment(true);
+              if (latestStatus !== "Paid" && latestStatus !== "Partially Paid") {
+                setContinuedWithoutPayment(true);
+              }
               if (latestStatus) {
                 setSubmittedEnquiry((prev) =>
                   prev ? { ...prev, paymentStatus: latestStatus } : prev

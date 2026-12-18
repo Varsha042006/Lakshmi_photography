@@ -58,7 +58,8 @@ export const CUSTOM_PIN_IMAGES = {
 
 export const CUSTOM_PIN_VIDEOS = {
   weddingFilm1: "/videos/custom/pin-video-1.mp4",
-  weddingFilm2: "/videos/custom/pin-video-2.mp4",
+  weddingFilm2:
+    "/videos/new%20video/WhatsApp%20Video%202026-12-13%20at%208.51.56%20PM.mp4",
 } as const;
 
 export function isVideoUrl(url: string): boolean {

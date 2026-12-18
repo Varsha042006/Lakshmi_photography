@@ -83,6 +83,15 @@ export const payments = pgTable("payments", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+export const paymentWebhookEvents = pgTable("payment_webhook_events", {
+  id: serial("id").primaryKey(),
+  eventKey: text("event_key").notNull().unique(),
+  eventType: text("event_type").notNull(),
+  gatewayOrderId: text("gateway_order_id").notNull().default(""),
+  gatewayPaymentId: text("gateway_payment_id").notNull().default(""),
+  processedAt: timestamp("processed_at").defaultNow().notNull(),
+});
+
 export const reviews = pgTable("reviews", {
   id: serial("id").primaryKey(),
   customerName: text("customer_name").notNull(),
