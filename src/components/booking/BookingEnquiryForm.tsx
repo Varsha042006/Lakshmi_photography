@@ -111,7 +111,10 @@ export function BookingEnquiryForm({
     try {
       const res = await fetch("/api/enquiries", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
         body: JSON.stringify({
           customerName,
           phone: cleanPhone,
@@ -124,9 +127,30 @@ export function BookingEnquiryForm({
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Unable to submit enquiry. Please try again.");
+      const rawText = await res.text();
+      let data: {
+        error?: string;
+        enquiry?: {
+          enquiryId: string;
+          customerName: string;
+          phone?: string;
+          eventType: string;
+          eventDate: string;
+          eventLocation: string;
+          paymentStatus?: PaymentStatus;
+        };
+      } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
+      if (!res.ok || !data.enquiry) {
+        setError(
+          data.error ||
+            `Unable to submit enquiry (HTTP ${res.status}). Please verify DATABASE_URL on Vercel or try WhatsApp below.`
+        );
         return;
       }
 
