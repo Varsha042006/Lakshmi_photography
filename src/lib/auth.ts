@@ -113,7 +113,7 @@ export async function requireAdmin(
   const authHeader = request?.headers.get("authorization");
   if (authHeader?.startsWith("Bearer ")) {
     const idToken = authHeader.slice(7).trim();
-    const admin = getFirebaseAdmin();
+    const admin = await getFirebaseAdmin();
     if (admin && idToken) {
       try {
         const decoded = await admin.auth.verifyIdToken(idToken);

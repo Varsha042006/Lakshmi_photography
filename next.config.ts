@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   experimental: {
     agentUpgrade: "security",
   },
+  serverExternalPackages: ["firebase-admin", "@google-cloud/firestore", "pg"],
   images: {
     unoptimized: true,
     remotePatterns: [

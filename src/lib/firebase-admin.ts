@@ -1,13 +1,7 @@
-import {
-  initializeApp,
-  getApps,
-  getApp,
-  cert,
-  type App,
-} from "firebase-admin/app";
-import { getAuth, type Auth } from "firebase-admin/auth";
-import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { getStorage, type Storage } from "firebase-admin/storage";
+import type { App } from "firebase-admin/app";
+import type { Auth } from "firebase-admin/auth";
+import type { Firestore } from "firebase-admin/firestore";
+import type { Storage } from "firebase-admin/storage";
 
 export function isFirebaseAdminConfigured(): boolean {
   return Boolean(
@@ -17,18 +11,30 @@ export function isFirebaseAdminConfigured(): boolean {
   );
 }
 
-export function getFirebaseAdmin(): {
+export async function getFirebaseAdmin(): Promise<{
   app: App;
   auth: Auth;
   db: Firestore;
   storage: Storage;
-} | null {
+} | null> {
   if (!isFirebaseAdminConfigured()) {
     return null;
   }
 
   const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
   if (!privateKey) return null;
+
+  const [
+    { initializeApp, getApps, getApp, cert },
+    { getAuth },
+    { getFirestore },
+    { getStorage },
+  ] = await Promise.all([
+    import("firebase-admin/app"),
+    import("firebase-admin/auth"),
+    import("firebase-admin/firestore"),
+    import("firebase-admin/storage"),
+  ]);
 
   const app =
     getApps().length > 0

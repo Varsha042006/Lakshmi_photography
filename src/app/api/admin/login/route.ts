@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
 
     // Option A: Firebase ID Token sign-in (with custom claim verification)
     if (typeof body.idToken === "string" && body.idToken.trim()) {
-      const admin = getFirebaseAdmin();
+      const admin = await getFirebaseAdmin();
       if (!admin) {
         return NextResponse.json(
           { error: "Firebase Admin SDK is not configured on this server." },

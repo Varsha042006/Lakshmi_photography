@@ -40,7 +40,7 @@ export async function uploadImageAsset(
   const buffer = Buffer.from(arrayBuffer);
 
   // Use Firebase Storage if Admin SDK & bucket are configured
-  const admin = getFirebaseAdmin();
+  const admin = await getFirebaseAdmin();
   const bucketName =
     process.env.FIREBASE_STORAGE_BUCKET ||
     process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
@@ -93,7 +93,7 @@ export async function deleteImageAsset(storagePath: string): Promise<void> {
     return;
   }
 
-  const admin = getFirebaseAdmin();
+  const admin = await getFirebaseAdmin();
   const bucketName =
     process.env.FIREBASE_STORAGE_BUCKET ||
     process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;

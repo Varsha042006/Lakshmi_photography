@@ -1,4 +1,3 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { getFirebaseAdmin } from "./firebase-admin";
 
 export const FIRESTORE_COLLECTIONS = {
@@ -36,8 +35,10 @@ export async function syncDocumentToFirestore(
   data: Record<string, unknown>
 ): Promise<boolean> {
   try {
-    const admin = getFirebaseAdmin();
+    const admin = await getFirebaseAdmin();
     if (!admin) return false;
+
+    const { FieldValue } = await import("firebase-admin/firestore");
 
     await withTimeout(
       admin.db
@@ -64,7 +65,7 @@ export async function deleteDocumentFromFirestore(
   docId: string
 ): Promise<boolean> {
   try {
-    const admin = getFirebaseAdmin();
+    const admin = await getFirebaseAdmin();
     if (!admin) return false;
 
     await withTimeout(
