@@ -7,23 +7,25 @@ import type {
 /**
  * Central Payment Configuration for Lakshmi Photography.
  *
- * Reads Razorpay Test Mode credentials from `.env.local` (or `.env` fallback).
- * Live mode (`rzp_live_*`) is intentionally blocked during test integration.
+ * Reads Razorpay credentials strictly from environment variables:
+ * - `RAZORPAY_KEY_ID` (supports both Live `rzp_live_*` and Test `rzp_test_*`)
+ * - `RAZORPAY_KEY_SECRET` (server-only, never exposed to client bundles)
+ * - `RAZORPAY_WEBHOOK_SECRET` (optional until webhooks are configured)
  */
 export const STUDIO_PAYMENT_CONFIG = {
   /** Currency locked to Indian Rupees */
   currency: "INR" as const,
   /** Master toggle for optional online payments */
   paymentsEnabled: true,
-  /** Sensible server-enforced transaction minimum (INR) */
+  /** Server-enforced transaction minimum (INR) */
   minAmountInr: 100,
-  /** Sensible server-enforced transaction maximum (INR) */
+  /** Server-enforced transaction maximum (INR) */
   maxAmountInr: 500000,
   /** Default purpose label stored with agreed studio payments */
   defaultPurpose: "Agreed Studio Payment" as PaymentPurpose,
   /** Payment gateway identifier */
   gateway: "razorpay" as const,
-  /** Message displayed if Razorpay Test credentials are absent */
+  /** Message displayed if Razorpay credentials are absent */
   unavailableMessage:
     "Online payment integration is coming soon. Please contact Lakshmi Photography for payment assistance.",
 };
@@ -105,33 +107,35 @@ export function isPaymentsEnabled(): boolean {
 }
 
 /**
- * Returns the public Razorpay Key ID ONLY if it is a Test Mode key (`rzp_test_*`).
- * Never exposes `RAZORPAY_KEY_SECRET` and blocks live keys (`rzp_live_*`) while testing.
+ * Returns the public Razorpay Key ID (`rzp_live_*` or `rzp_test_*`)
+ * from server environment variables for checkout initialization.
+ * Never returns or exposes `RAZORPAY_KEY_SECRET`.
  */
 export function getPublicRazorpayKeyId(): string {
-  const publicKey = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID?.trim() || "";
   const serverKey = process.env.RAZORPAY_KEY_ID?.trim() || "";
-  const candidate = publicKey || serverKey;
-  if (candidate.startsWith("rzp_test_")) {
+  const publicFallback = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID?.trim() || "";
+  const candidate = serverKey || publicFallback;
+  if (candidate.startsWith("rzp_live_") || candidate.startsWith("rzp_test_")) {
     return candidate;
   }
   return "";
 }
 
+export function getRazorpayMode(): "live" | "test" | "unconfigured" {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim() || "";
+  const secret = process.env.RAZORPAY_KEY_SECRET?.trim() || "";
+  if (!keyId || !secret) return "unconfigured";
+  if (keyId.startsWith("rzp_live_")) return "live";
+  if (keyId.startsWith("rzp_test_")) return "test";
+  return "unconfigured";
+}
+
 /**
- * Confirms Razorpay Test Mode is properly configured on the server.
- * Enforces `rzp_test_*` keys so live payments are never enabled unintentionally.
+ * Confirms Razorpay credentials (`RAZORPAY_KEY_ID` + `RAZORPAY_KEY_SECRET`)
+ * are properly configured on the server for Live or Test Mode.
  */
 export function isRazorpayConfigured(): boolean {
-  const serverKeyId = process.env.RAZORPAY_KEY_ID?.trim() || "";
-  const serverSecret = process.env.RAZORPAY_KEY_SECRET?.trim() || "";
-  const publicKeyId = getPublicRazorpayKeyId();
-
-  return Boolean(
-    serverKeyId.startsWith("rzp_test_") &&
-      serverSecret.length > 0 &&
-      publicKeyId.startsWith("rzp_test_")
-  );
+  return getRazorpayMode() !== "unconfigured";
 }
 
 /**
@@ -175,15 +179,15 @@ export function validateCustomerPaymentAmount(
 
 export function getPublicPaymentConfig(): PublicPaymentConfig {
   const { minAmountInr, maxAmountInr } = getPaymentLimits();
-  const gatewayConfigured = isRazorpayConfigured();
+  const razorpayMode = getRazorpayMode();
   return {
     currency: STUDIO_PAYMENT_CONFIG.currency,
     paymentsEnabled: isPaymentsEnabled(),
     minAmountInr,
     maxAmountInr,
     gateway: STUDIO_PAYMENT_CONFIG.gateway,
-    gatewayConfigured,
-    razorpayMode: gatewayConfigured ? "test" : "unconfigured",
+    gatewayConfigured: razorpayMode !== "unconfigured",
+    razorpayMode,
     unavailableMessage: STUDIO_PAYMENT_CONFIG.unavailableMessage,
   };
 }

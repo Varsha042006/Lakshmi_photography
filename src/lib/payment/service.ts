@@ -12,8 +12,8 @@ import {
   validateCustomerPaymentAmount,
 } from "./config";
 import {
-  createRazorpayTestOrder,
-  fetchRazorpayTestPayment,
+  createRazorpayOrder,
+  fetchRazorpayPayment,
 } from "./razorpay";
 import {
   verifyPaymentTransaction,
@@ -165,7 +165,7 @@ export async function createPaymentOrder(params: {
 
   let gatewayOrderId = "";
   if (gatewayAvailable) {
-    const order = await createRazorpayTestOrder({
+    const order = await createRazorpayOrder({
       amountInr: amountValidation.amount,
       receipt: paymentId,
       notes: {
@@ -209,7 +209,7 @@ export async function createPaymentOrder(params: {
     payment: record,
     gatewayAvailable,
     message: gatewayAvailable
-      ? "Razorpay Test Mode order initialized."
+      ? "Razorpay payment order initialized."
       : STUDIO_PAYMENT_CONFIG.unavailableMessage,
     ...(gatewayAvailable ? { razorpayKeyId: getPublicRazorpayKeyId() } : {}),
   };
@@ -261,7 +261,7 @@ export async function initiatePayment(params: {
 
       let gatewayOrderId = "";
       if (gatewayAvailable) {
-        const order = await createRazorpayTestOrder({
+        const order = await createRazorpayOrder({
           amountInr: amountValidation.amount,
           receipt: existing.paymentId,
           notes: {
@@ -309,7 +309,7 @@ export async function initiatePayment(params: {
         payment: record,
         gatewayAvailable,
         message: gatewayAvailable
-          ? "Razorpay Test Mode order initialized."
+          ? "Razorpay payment order initialized."
           : STUDIO_PAYMENT_CONFIG.unavailableMessage,
         ...(gatewayAvailable ? { razorpayKeyId: getPublicRazorpayKeyId() } : {}),
       };
@@ -636,7 +636,7 @@ export async function processRazorpayWebhook(params: {
   }
 
   const expectedPaise = Math.round(existing.amount * 100);
-  const livePayment = await fetchRazorpayTestPayment(gatewayPaymentId);
+  const livePayment = await fetchRazorpayPayment(gatewayPaymentId);
 
   if (
     (livePayment.order_id && livePayment.order_id !== gatewayOrderId) ||

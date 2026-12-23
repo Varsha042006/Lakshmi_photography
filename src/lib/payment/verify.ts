@@ -1,9 +1,6 @@
 import crypto from "crypto";
 import { isRazorpayConfigured } from "./config";
-import {
-  captureRazorpayTestPayment,
-  fetchRazorpayTestPayment,
-} from "./razorpay";
+import { captureRazorpayPayment, fetchRazorpayPayment } from "./razorpay";
 
 export interface RazorpayVerificationInput {
   razorpayOrderId: string;
@@ -74,12 +71,11 @@ export function verifyRazorpayWebhookSignature(
 
 /**
  * Full server-side Razorpay verification gate:
- * 1. Ensures Razorpay Test Mode credentials are configured,
+ * 1. Ensures Razorpay credentials (`RAZORPAY_KEY_ID` + `RAZORPAY_KEY_SECRET`) are active,
  * 2. Validates the HMAC-SHA256 signature (`order_id|payment_id`),
- * 3. Fetches the payment directly from Razorpay's API to verify `order_id`,
- *    `INR` currency, exact expected amount (`expectedAmountInr * 100` paise),
- *    and that the payment status is `captured` (auto-capturing an `authorized`
- *    payment first if needed).
+ * 3. Fetches the payment directly via Razorpay SDK (`payments.fetch`) to verify
+ *    `order_id`, `INR` currency, exact expected amount (`expectedAmountInr * 100` paise),
+ *    and that the payment status is `captured` (capturing `authorized` if needed).
  */
 export async function verifyPaymentTransaction(
   input: RazorpayVerificationInput
@@ -88,7 +84,7 @@ export async function verifyPaymentTransaction(
     return {
       verified: false,
       reason:
-        "Payment verification is unavailable until Razorpay Test API credentials are configured.",
+        "Payment verification is unavailable until Razorpay API credentials are configured.",
     };
   }
 
@@ -101,7 +97,7 @@ export async function verifyPaymentTransaction(
   }
 
   try {
-    let gatewayPayment = await fetchRazorpayTestPayment(input.razorpayPaymentId);
+    let gatewayPayment = await fetchRazorpayPayment(input.razorpayPaymentId);
 
     if (
       gatewayPayment.order_id &&
@@ -129,7 +125,7 @@ export async function verifyPaymentTransaction(
     }
 
     if (gatewayPayment.status === "authorized" && !gatewayPayment.captured) {
-      gatewayPayment = await captureRazorpayTestPayment(
+      gatewayPayment = await captureRazorpayPayment(
         input.razorpayPaymentId,
         input.expectedAmountInr
       );

@@ -4,7 +4,12 @@ const nextConfig: NextConfig = {
   experimental: {
     agentUpgrade: "security",
   },
-  serverExternalPackages: ["firebase-admin", "@google-cloud/firestore", "pg"],
+  serverExternalPackages: [
+    "firebase-admin",
+    "@google-cloud/firestore",
+    "pg",
+    "razorpay",
+  ],
   images: {
     unoptimized: true,
     remotePatterns: [

@@ -782,7 +782,9 @@ export function PaymentModal({
                     </p>
                     <p className="text-[11px] text-[#817363]">
                       {config.gatewayConfigured
-                        ? "Razorpay Standard Checkout (Test Mode)"
+                        ? config.razorpayMode === "test"
+                          ? "Razorpay Standard Checkout (Test Mode)"
+                          : "Secured by Razorpay Standard Checkout (UPI, Cards & Net Banking)"
                         : "Razorpay credentials pending"}
                     </p>
                   </div>

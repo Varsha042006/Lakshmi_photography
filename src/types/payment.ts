@@ -39,7 +39,7 @@ export interface PublicPaymentConfig {
   maxAmountInr: number;
   gateway: "razorpay";
   gatewayConfigured: boolean;
-  razorpayMode: "test" | "unconfigured";
+  razorpayMode: "live" | "test" | "unconfigured";
   unavailableMessage: string;
 }
 
